@@ -4830,6 +4830,11 @@ export class AppShellView extends Component {
         this.render();
         return;
       }
+      if (error instanceof CloudError && error.code === 5000 && error.message.indexOf('auth.updateProfile') >= 0) {
+        this.profileNoticeText = '保存昵称超时了，请稍后重试。';
+        this.render();
+        return;
+      }
       this.profileNoticeText = this.cloudErrorText(error, '昵称保存失败，请稍后重试。');
       this.render();
     }
