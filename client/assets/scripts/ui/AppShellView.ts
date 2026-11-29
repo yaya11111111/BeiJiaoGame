@@ -325,6 +325,9 @@ export class AppShellView extends Component {
   /** 从哪个页面点进反馈页的，回退时用 */
   private feedbackEntryPage: 'settings' | 'result' | 'room' = 'settings';
   private feedbackGuideOpen = false;
+  private feedbackStepIndex = 0;
+  private feedbackStepFrames: Array<SpriteFrame | null> = [null, null, null];
+  private feedbackStepLoading = false;
   private posterBusy = false;
   private posterNotice = '';
   private adminAccess = false;
@@ -3767,27 +3770,69 @@ export class AppShellView extends Component {
   private openFeedback(from: 'settings' | 'result' | 'room'): void {
     this.feedbackEntryPage = from;
     this.feedbackGuideOpen = true;
+    this.feedbackStepIndex = 0;
+    this.loadFeedbackStepFrames();
     this.render();
+  }
+
+  private loadFeedbackStepFrames(): void {
+    if (this.feedbackStepLoading) return;
+    this.feedbackStepLoading = true;
+    for (let index = 0; index < 3; index += 1) {
+      resources.load('images/feedback_step_' + (index + 1), SpriteFrame, (error, frame) => {
+        if (!error && frame) {
+          this.feedbackStepFrames[index] = frame;
+          if (this.feedbackGuideOpen) this.render();
+        }
+      });
+    }
   }
 
   private drawFeedbackGuide(): void {
     const bleed = Math.max(0, (this.lastVisibleWidth - W) / 2);
-    const overlay = this.rect(this.root!, W + bleed * 2, H, -bleed, 0, new Color(31, 42, 51, 145));
+    const overlay = this.rect(this.root!, W + bleed * 2, H, -bleed, 0, new Color(31, 42, 51, 155));
     overlay.on(Node.EventType.TOUCH_END, () => {}, this);
-    this.cardPanel(390, 190, 500, 360, C.paper);
-    this.text('意见反馈', 640, 510, 26, C.ink, 400, 'CENTER', true);
-    const steps = [
-      '点击右上角「···」',
-      '选择「反馈与投诉」',
-      '选择「功能异常」并填写问题',
-    ];
-    steps.forEach((step, index) => {
-      const y = 440 - index * 74;
-      this.circle(470, y, 18, C.yellow, C.ink);
-      this.text(String(index + 1), 470, y, 16, C.ink, 36, 'CENTER', true);
-      this.text(step, 510, y, 17, C.ink, 330, 'LEFT', true);
-    });
-    this.button('知道了', 640, 232, 160, 44, () => {
+    this.cardPanel(250, 90, 780, 540, C.paper);
+    this.text('意见反馈', 640, 586, 26, C.ink, 420, 'CENTER', true);
+    this.text((this.feedbackStepIndex + 1) + ' / 3', 640, 552, 13, C.muted, 100, 'CENTER');
+
+    const frame = this.feedbackStepFrames[this.feedbackStepIndex];
+    if (frame) {
+      const areaW = 640;
+      const areaH = 330;
+      const sourceW = frame.rect.width || 1;
+      const sourceH = frame.rect.height || 1;
+      const scale = Math.min(areaW / sourceW, areaH / sourceH);
+      const width = sourceW * scale;
+      const height = sourceH * scale;
+      const image = this.makeNode('feedback-step-image', this.root!, width, height, 640, 350);
+      const ui = image.getComponent(UITransform)!;
+      ui.setAnchorPoint(0.5, 0.5);
+      image.setPosition(640, 350, 0);
+      const sprite = image.addComponent(Sprite);
+      sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      sprite.spriteFrame = frame;
+    } else {
+      this.text('图片加载中…', 640, 350, 17, C.muted, 300, 'CENTER');
+    }
+
+    this.button('‹', 300, 350, 46, 46, () => {
+      if (this.feedbackStepIndex > 0) {
+        this.feedbackStepIndex -= 1;
+        this.render();
+      }
+    }, this.feedbackStepIndex > 0 ? C.blueDeep : C.locked, C.white);
+    this.button('›', 980, 350, 46, 46, () => {
+      if (this.feedbackStepIndex < 2) {
+        this.feedbackStepIndex += 1;
+        this.render();
+      }
+    }, this.feedbackStepIndex < 2 ? C.blueDeep : C.locked, C.white);
+
+    for (let index = 0; index < 3; index += 1) {
+      this.circle(610 + index * 30, 165, 5, index === this.feedbackStepIndex ? C.blueDeep : C.locked);
+    }
+    this.button('关闭', 640, 120, 150, 40, () => {
       this.feedbackGuideOpen = false;
       this.render();
     }, C.blueDeep, C.white);
