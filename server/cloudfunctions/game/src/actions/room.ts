@@ -9,7 +9,18 @@ import { LEVEL_ORDER } from '../shared/rules'
 import { ApiError, ERROR, requireString } from '../shared/errors'
 import { peekSave } from './save'
 import { toEventItem } from './event'
-import type { ApiContext, RoomDoc, RoomPlayer } from '../shared/types'
+import type { ApiContext, RoomDoc, RoomPlayer, UserDoc } from '../shared/types'
+
+/**
+ * 房间快照里用的头像（2026-11-29 新增）。
+ *
+ * 只放行 `cloud://`：一是云端文件才走得了 `getTempFileURL`，二是历史外链
+ * （v3.11 之前的 https 头像）没经过 `imgSecCheck`，不能借房间页继续展示。
+ */
+function roomAvatarUrl(user: UserDoc | null): string {
+  const value = user && typeof user.avatarUrl === 'string' ? user.avatarUrl : ''
+  return value.startsWith('cloud://') ? value : ''
+}
 
 /** 房间码字符集。故意去掉了 0/O/1/I 这些容易看混的字符，玩家口头报码时不会出错 */
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -163,6 +174,8 @@ async function toSnapshot(
     playableLevelIds: playableIds,
     players: room.players.map((p) => ({
       nickname: p.nickname,
+      // v3.13：房间页要画两个人的头像。老房间文档没有这个字段，补空串让客户端回退首字母
+      avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : '',
       viewId: p.viewId,
       online: p.online,
     })),
@@ -209,9 +222,10 @@ export async function create(params: any, ctx: ApiContext) {
     console.warn(`[room] create 请求的 ${levelId} 不在可玩列表里，收敛到 ${resolvedLevelId}`)
   }
 
-  // 取昵称，给房间里的 players 数组用
+  // 取昵称和头像，给房间里的 players 数组用
   const user = await getDoc(C.users, openid)
   const nickname = user ? user.nickname : '玩家'
+  const avatarUrl = roomAvatarUrl(user)
 
   // 生成房间码：最多试 5 次，撞码就重摇
   let code = ''
@@ -235,7 +249,7 @@ export async function create(params: any, ctx: ApiContext) {
     hostOpenid: openid,
     status: 'waiting', // 两人到齐后仍等待房主调用 room.start
     startedAt: 0,
-    players: [{ openid, nickname, viewId: 'A', online: true, lastSeenAt: ts }],
+    players: [{ openid, nickname, avatarUrl, viewId: 'A', online: true, lastSeenAt: ts }],
     lastSeq: 0,
     createdAt: ts,
     updatedAt: ts,
@@ -258,9 +272,10 @@ export async function join(params: any, ctx: ApiContext) {
   const openid = ctx.openid
   const code = requireString(params, 'code').toUpperCase()
 
-  // 取昵称，给房间里的 players 数组用（在事务外取，减少事务里的操作数）
+  // 取昵称和头像，给房间里的 players 数组用（在事务外取，减少事务里的操作数）
   const user = await getDoc(C.users, openid)
   const nickname = user ? user.nickname : '玩家'
+  const avatarUrl = roomAvatarUrl(user)
 
   let joinedRoom: RoomDoc | null = null
   try {
@@ -271,10 +286,11 @@ export async function join(params: any, ctx: ApiContext) {
       if (room.status === 'closed') throw new ApiError(ERROR.ROOM_CLOSED)
 
       // 已经在房里 → 幂等返回，顺便把在线状态刷回来
+      // （v3.13 起也顺手刷新昵称/头像：玩家可能在房间里改了资料后断线重连）
       const already = room.players.find((p) => p.openid === openid)
       if (already) {
         const players = room.players.map((p) =>
-          p.openid === openid ? { ...p, online: true, lastSeenAt: now() } : p
+          p.openid === openid ? { ...p, nickname, avatarUrl, online: true, lastSeenAt: now() } : p
         )
         await tx.collection(C.rooms).doc(code).update({ data: { players, updatedAt: now() } })
         joinedRoom = { ...room, players }
@@ -292,7 +308,7 @@ export async function join(params: any, ctx: ApiContext) {
       const viewId: 'A' | 'B' = room.players.some((p) => p.viewId === 'A') ? 'B' : 'A'
       const players: RoomPlayer[] = [
         ...room.players,
-        { openid, nickname, viewId, online: true, lastSeenAt: now() },
+        { openid, nickname, avatarUrl, viewId, online: true, lastSeenAt: now() },
       ]
       await tx.collection(C.rooms).doc(code).update({
         data: { players, status: 'waiting', startedAt: 0, updatedAt: now() },

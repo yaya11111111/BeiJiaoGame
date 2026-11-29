@@ -7,6 +7,15 @@ export interface ApiContext {
 export interface RoomPlayer {
   openid: string
   nickname: string
+  /**
+   * 头像云文件 ID（2026-11-29 新增，v3.13）。
+   *
+   * 只存 `cloud://` 且经过 `media.auditImage` 审核的地址 —— 房间页要画两个人的头像，
+   * 光靠昵称首字母分不清谁是谁。历史房间文档没有这个字段，按空字符串处理，
+   * 客户端回退到首字母圆圈。玩家在房间里改头像不会实时同步（重进房间才刷新），
+   * 这是为了不给 1 秒一次的 `room.sync` 再加两次 reads 而做的取舍。
+   */
+  avatarUrl?: string
   /** 视角。第一个进房的是 A，第二个是 B */
   viewId: 'A' | 'B'
   online: boolean

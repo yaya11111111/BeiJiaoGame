@@ -1,6 +1,6 @@
-# 《知行谜站》后端接口契约 v3.12
+# 《知行谜站》后端接口契约 v3.13
 
-负责人：C　｜　状态：**2026-11-26 v3.12 补 `routeBook` 事件白名单（兼容 D/E 线路拼图双人同步）**　｜　调用方：D（关卡模块）、E（外层页面）
+负责人：C　｜　状态：**2026-11-29 v3.13 房间快照带头像 / 搭档档案实时资料 / 昵称全库唯一**　｜　调用方：D（关卡模块）、E（外层页面）
 
 > 这份文件是 D 和 E 的开工依据。**接口名、字段名一旦改动，必须在这里先改并通知 D、E**，不要只在代码里改。
 >
@@ -155,7 +155,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 1. **建两个集合**：云开发控制台 → 数据库 → 新建 `scores`、`partners`。
    **云开发写不存在的集合会直接报错**（`-502005 database collection not exists`），
    不是自动建表 —— 漏了这一步，第一次通关就会在日志里冒出 `[level] 榜单/搭档档案写入失败`。
-2. **建索引**：见 §8.6 那张表（`scores` 两条、`partners` 一条）。
+2. **建索引**：见 §8.6 那张表（`scores` 三条、`partners` 一条，v3.13 再加 `users.nickname` 一条）。
    不建也能跑，但榜单是 `where + orderBy` 的查询，没索引会全表扫，人一多就慢。
 
 > 榜单/搭档档案的写入是**附带产物**：整段包在 try 里，写失败只打日志，**不会让玩家通关失败**。
@@ -178,6 +178,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | 3002 | 昵称/头像未通过微信内容安全审核（v3.11） | 提示"内容未通过审核，请修改后重试"，把输入框留着让玩家改 |
 | 3003 | 图片格式不支持，或超过 1MB / 750×1334（v3.11） | 提示换一张图；**客户端应先压缩再上传**，别把失败甩给用户 |
 | 3004 | 图片尚未通过审核就拿来用（v3.11） | 说明客户端跳过了 `media.auditImage`，先审再提交，不要重试 |
+| 3005 | 昵称已被其他玩家占用（v3.13） | 在昵称输入框下提示"这个昵称已经被别人用了"，**保留玩家已输入的内容**让他改一个字再提交 |
 | 4001 | 关卡数据缺失 | 提示联系管理员（一般是 C 没导配置） |
 | 4002 | 缺少必要道具（requiredItems 未凑齐） | 提示先去场景里找道具；**不消耗容错次数** |
 | 4003 | 本关时间已到（限时关超时后才提交，v3.8） | 结算页显示"时间到"；正常客户端不会收到 —— 本地计时归零后就不该再上报 |
@@ -185,9 +186,10 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | 5000 | 服务端内部错误 | 提示稍后重试 |
 | 5001 | 内容安全服务暂不可用（v3.11，fail-closed） | 提示"稍后重试"。**不要在这里 fallback 成跳过审核** |
 
-> E 的 `AppShellView.cloudErrorText` 已经按 code 映射了提示文案；**加新错误码要同步去那里加一行**，否则会退化成显示服务端原始 message。v3.11 新增的 `3002 / 3003 / 3004 / 4004 / 5001` 都需要 E 补文案。
+> E 的 `AppShellView.cloudErrorText` 已经按 code 映射了提示文案；**加新错误码要同步去那里加一行**，否则会退化成显示服务端原始 message。v3.11 新增的 `3002 / 3003 / 3004 / 4004 / 5001`、v3.13 新增的 `3005` 都需要 E 补文案。
 >
 > v3.11 内容安全相关接口的完整接入步骤见 **`内容安全审核与媒体上传-接入说明.md`**（同目录）。
+> v3.13 房间头像 / 搭档档案 / 昵称唯一的客户端改法见 **`头像与昵称同步-接入说明.md`**（同目录）。
 
 ## 3. 数据表（云开发数据库，共 13 个集合）
 
@@ -197,7 +199,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `openid` | string | 微信身份标识，不对外下发 |
-| `nickname` | string | 玩家自设昵称，1–16 字符。**v3.11 起写入前必须过 `msgSecCheck`** |
+| `nickname` | string | 玩家自设昵称，1–16 字符。**v3.11 起写入前必须过 `msgSecCheck`**；**v3.13 起全库唯一**（别人占了就报 3005） |
 | `nicknameAuditVersion` | number? | v3.11：`1` = 当前昵称已通过本版审核。老数据没有这个字段，登录时会补审 |
 | `nicknameAuditedAt` | number? | v3.11：最近一次昵称审核通过的毫秒时间戳 |
 | `avatarUrl` | string? | 头像。**v3.11 起只接受 `cloud://` 且必须由 `media.auditImage` 审过**（服务端按 fileID 查 `media_audits` 凭证）；https 地址会被 3004 拒绝 |
@@ -215,7 +217,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | `status` | string | `waiting`（等人/已人齐但房主还没开局）/ `playing`（进行中）/ `closed`（已关闭） |
 | `startedAt` | number | 房主统一开局的服务端时间戳；**`0` 表示还在房间准备页、没人点过开始**。由 `room.start` 写入，换关/有人离开时归零 |
 | `sessionPlayers` | array | **本局开局瞬间房内两人的 openid 快照**（v3.3 新增）。`room.start` 时写入，双人存档靠它算 `pairKey`。**不能改用 `players`**：玩家退出会从 `players` 里移除成员，先退的人一走就凑不齐两个人了 |
-| `players` | array | `[{ openid, nickname, viewId: 'A'\|'B', online, lastSeenAt }]`，最多 2 项 |
+| `players` | array | `[{ openid, nickname, avatarUrl, viewId: 'A'\|'B', online, lastSeenAt }]`，最多 2 项。`avatarUrl` 是 **v3.13 新增**，只存 `cloud://` 审核过的头像，老文档没有该字段 |
 | `lastSeq` | number | 房间内事件序号，只由服务端自增 |
 | `createdAt` / `updatedAt` | number | 毫秒时间戳 |
 
@@ -429,6 +431,13 @@ npm run build            # 等价于 tsc -p tsconfig.json
 #### `auth.updateProfile`
 - 入参：`{ nickname, avatarUrl? }`
   - `nickname`：1–16 字符，去首尾空格。**v3.11 起写入前必过微信 `msgSecCheck`**，违规 → `3002`，审核服务不可用 → `5001`
+  - **昵称全库唯一（v3.13）**：写库前按 `nickname` 查 `users`（排除自己），已被别人占用 → **`3005`**。
+    校验顺序是 **长度 → 内容安全 → 昵称查重 → 头像审核**。所以「违规词 + 已被占用」会先报 `3002`，
+    不会把「这个词已在库里」这件事透给客户端。
+    > 提交**自己当前的昵称**（例如只换头像）是允许的：服务端实现是「昵称没变直接放行，不查库」。
+    > 这同时救了一批历史账号 —— v3.13 之前允许重名，若严格查重，这些玩家连"只换头像"都会被 3005 挡住，
+    > 变成自己撞自己、资料再也改不了。
+    > 已知局限：应用层查重挡不住「两人同时抢同一个昵称」的极小概率并发，彻底堵死要给 `users.nickname` 建唯一索引（见 §6）。
   - `avatarUrl`：可选，**v3.11 起只接受审核通过的 `cloud://` fileID**。
     必须按 `media.prepareUpload` → `wx.cloud.uploadFile` → `media.auditImage` 的三步走完再传进来，
     传 https 地址或没审过的 fileID 一律 `3004`。只传昵称时不会清掉已有头像
@@ -476,10 +485,15 @@ npm run build            # 等价于 tsc -p tsconfig.json
 >   "saveComplete": false,            // v3.3：存档是否两个人的进度都齐了
 >   "playableLevelIds": ["GUIDE", "L01", "L02"],  // 两人都能玩的关：按 LEVEL_ORDER 排序、无重复、连续前缀
 >   "players": [
->     { "nickname": "交大同学1234", "viewId": "A", "online": true }
+>     { "nickname": "交大同学1234", "avatarUrl": "cloud://…/avatars/<ownerTag>/xxx.jpg", "viewId": "A", "online": true }
 >   ]
 > }
 > ```
+> **`players[].avatarUrl`（v3.13 新增）**：房间页要画两个人的头像，光靠昵称首字母分不清谁是谁。
+> - 只返回 `cloud://` 云文件 ID，**历史 https 外链一律给空串**（那些没过 `imgSecCheck`，不能继续展示）；
+> - 老房间文档没有这个字段，客户端按空串处理并回退到首字母圆圈；
+> - 在 `room.create` / `room.join` 时从 `users` 取一次；**玩家在房间里改头像不会实时同步**，重进房间（`room.join` 幂等分支）才刷新 —— 房间页是 1 秒轮询，为了不额外加读次数做的取舍；
+> - 客户端拿到 fileID 后要自己换临时链接（`wx.cloud.getTempFileURL`）并缓存，**不能每帧都换**，详见 `头像与昵称同步-接入说明.md`。
 > **`playableLevelIds` 的四条硬保证（2026-11-26 起，客户端不要再自己补/去重/过滤）**：
 > 1. 一定是 `LEVEL_ORDER` 的**连续前缀**：`GUIDE, L01, …, Ln`，**中间不会缺号**；
 > 2. **不重复**（服务端用 Set 收集 + 按 `LEVEL_ORDER` 过滤输出，结构上不可能重复）；
@@ -973,6 +987,10 @@ npm run build            # 等价于 tsc -p tsconfig.json
   }
   ```
 - 「搭档」= **一起通关过的人**，不是微信好友（小游戏拿不到关系链）
+- **`nickname` / `avatarUrl` 是实时的（v3.13）**：每次调用都按对方 openid 去 `users` 批量查一次
+  （一次 `_.in`，最多 50 个，不会按行 `getDoc`）。以前吐的是 `partners.profiles` 里
+  「一起通关那一刻的快照」，玩家改完昵称/换完头像，搭档页还是旧的，得再打一局才刷新。
+  查询异常时回退到快照（信息旧但页面不 500）。
 - **不返回 `openid`**，客户端只用 `partnerId` 做 key
 - 「再次邀请」= 先 `room.create` 再自己分享房间码，服务端不提供"直接发给某个人"
 
@@ -1064,10 +1082,17 @@ L06 却有一条 unlocked（在 L06 里提交失败/超时也会留下）。这�
 ```
 客户端 uploadFile → quarantine/<openid>/<ticketId>.bin   ← 客户端可写，不可读
         ↓  media.auditImage（云函数身份下载 + imgSecCheck）
-云函数 uploadFile → avatars/<openid>/<ticketId>.<ext>    ← 客户端只读，不可写
+云函数 uploadFile → avatars/<ownerTag>/<ticketId>.<ext>  ← 客户端只读，不可写
         ↓  返回 fileID
 auth.updateProfile(avatarUrl = 审核通过的 fileID)
 ```
+
+> `ownerTag` = `sha256(openid)` 前 16 位（v3.13 起）。**不能写成 `avatars/<openid>/`**：
+> 这个 fileID 会下发给同房间的人和排行榜上的所有人，而契约里「不返回他人 openid」——
+> 路径里带 openid 等于换个字段泄出去。`quarantine/` 保持带 openid 没有问题，
+> 那个路径只出现在玩家自己的上传流程里。
+> 老数据（v3.11~v3.12 上传的 `avatars/<openid>/…`）仍然可用，只是路径里还留着 openid，
+> 不做迁移；玩家下次换头像会自动走到新路径。
 
 需要在控制台做三件事：
 
@@ -1191,6 +1216,13 @@ score = max(0, 1000 - floor(timeMs / 1000))
 - `bestRecords` 每关只留更好的一次；`timeMs <= 0` 不允许覆盖已有记录
 - `badges` **读取时按 `clearedCount` 现算**，库里存的那份只作留档 ——
   规则改了不用回填历史数据，也能自愈"旧数据漏写徽章"
+- **昵称/头像实时（v3.13）**：`partners.profiles` 那份快照只当兜底，正常路径每次都查 `users`。
+  所以玩家改完昵称/头像，搭档页刷新就能看到，不需要再一起打一局。
+
+> 由此带来的读次数：`partner.list` 由「2 次查询」变成「2 + ⌈对方数/100⌉ 次」。
+> `limit` 最大 50，所以最多多 1 次 —— 可以接受，不要退回到纯快照。
+> 反向的诱人做法是「在 `auth.updateProfile` 里顺手更新所有 `partners.profiles`」，
+> 那要按 openid 扫 `partners`（没有对应索引），改一次昵称就是一次全表扫，别做。
 
 #### 徽章（4 条，达标即永久保留）
 
@@ -1215,6 +1247,12 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | `scores` | `levelId`(升) + `mode`(升) + `timeMs`(升) | `count` 名次（比我快的有多少） |
 | `scores` | `openids`(数组) + `levelId`(升) + `mode`(升) + `timeMs`(升) | **v3.9 新增**：双人榜取「我参与过的最快队记录」（`mine`） |
 | `partners` | `openids`(数组) + `lastPlayedAt`(降) | 我的搭档列表 |
+| `users` | `nickname`(升) | **v3.13 新增**：`auth.updateProfile` 的昵称查重（`where({nickname})`，不建会全表扫） |
+
+> **昵称唯一索引（可选，上线前有余力再做）**：给 `users.nickname` 建**唯一**索引能彻底堵住
+> 「两人同时抢同一个昵称」的并发窗口。但历史数据里如果已经有重名，索引会**建不上** ——
+> 建之前先跑一遍控制台查询确认：按 `nickname` 分组统计 `count > 1` 的记录。
+> 本版先只在应用层拦（3005），唯一索引不建也不影响功能。
 
 > **旧数据不用清**：双人榜查询带 `openids: _.exists(true)`，v3.8 的「一人一条」记录
 > 没有这个字段，查不出来也进不了榜。想彻底清干净就在控制台删 `scores` 里
@@ -1248,6 +1286,7 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | v3.10 | 2026-11-26 | **修复房间「本局关卡」列表缺号/跳关**（E 已删掉客户端补全去重，要求后端保证）：① `playableLevelIds` 改为按 `max(最远到达, 最远通关+1)` 补前缀，**保证是 LEVEL_ORDER 的连续前缀、无重复**（现场 `0 1 2 3 4 6` 的成因是 L05 从没有 `progress` 行、L06 却有 unlocked 行）；② 列表**只保留 `levels` 里真实存在的关**（查询异常跳过过滤，不清空）；③ **快照 `levelId` 必在列表内**，不在则收敛到最后一关并落库（`room.sync` 顺手纠正）；④ `room.create` 把请求关卡**收敛到建房者自己可玩的最后一关**（以前能直接开 L10，进去提交一次就留下超前进度）；⑤ `level.submit` 结算后**服务端自动补写下一关 `unlocked`**（双人补双方，只增不减），不再依赖客户端 `progress.save`（客户端一直没接）；⑥ `LEVEL_ORDER` 收归 `shared/rules.ts` 一份，`level.ts` 与 `room.ts` 共用；⑦ `timeLimitSec` 由 `build-seed.js` 搬进种子，兜底表按客户端对齐（L01 480 / L02 600 / … / L10 3600）；⑧ 新增 `admin.repairProgress`（默认 dryRun，只增不减，补历史缺行、只报告重复行） |
 | v3.11 | 2026-11-27 | **用户生成内容合规（为了过微信审核）**：① 昵称写入前必过 `security.msgSecCheck v2`（`shared/contentSecurity.ts`），**fail-closed**，违规 3002、服务不可用 5001；老用户登录时补审，违规老昵称换成 `交大同学XXXX`；② 头像改为「隔离区 + 服务端转存」：`media.prepareUpload` 签票据 → 客户端传 `quarantine/` → `media.auditImage` 服务端 `imgSecCheck` + 转存 `avatars/`，`auth.updateProfile` 只接受审过的 `cloud://` fileID，否则 3004；③ 新增 `media.prepareFeedbackUpload` / `media.completeFeedbackUpload`，反馈截图走票据 + 转存私有 `feedback/`，`admin.feedback.list` 新增 `screenshotTempUrl`（10 分钟）；④ 新增 `media_audits` / `feedback_uploads` 两个集合与 `config.json`（openapi 权限）、云存储安全规则；⑤ `event.publish` 补 **type + payload 键双重白名单**（结 T4），`payload.levelId` 必须等于 `levelId`；⑥ `level.submit` 补**解锁校验**（结 T6，新错误码 **4004**）+ **双人房间校验**（2001/2004/3001）；⑦ `feedback.submit` 的 `context` 全字段白名单，`levelTitle` 改由服务端查库；⑧ 新错误码 3002 / 3003 / 3004 / 4004 / 5001；⑨ 自测补到 **167 条零失败**（新增 T6 / 房间校验 / 昵称审核 / 头像审核 / 反馈票据 / 事件白名单共 44 条） |
 | v3.12 | 2026-11-26 | **`event.publish` 兼容线路拼图同步事件 `routeBook`**（E/D 新前端 `LevelSync.ts` / `LevelView.ts` 已发，后端 v3.11 白名单会误报 3001）：① `ROOM_EVENT_TYPES` 加入 `routeBook`（白名单从 9 种变 10 种）；② payload 键白名单 `viewId / fragments / collected / assembled / active / levelId / runId`；③ 结构校验：`viewId ∈ {A,B}`、`fragments`/`collected` ≤3 项且只能是 `route_fragment_1/2/3`、`assembled ∈ {0,2,3}`、`active` 为 boolean，不满足报 3001；④ 该事件只做双人共享残片与拼合进度广播，**不参与判题**，无新错误码、无新集合 |
+| v3.13 | 2026-11-29 | **头像/昵称在三个页面之间对齐**：① 房间快照 `players[]` 新增 **`avatarUrl`**（只放行 `cloud://`，历史 https 外链给空串；`room.create`/`room.join` 写入，幂等重进会刷新，房间内改头像不实时同步）；② `partner.list` 的 `nickname`/`avatarUrl` 改为**实时查 `users`**（批量 `_.in`，≤1 次额外查询），不再吐通关那一刻的快照，查询异常回退快照；③ **昵称全库唯一**：`auth.updateProfile` 写库前查重（排除自己），被占 → 新错误码 **3005**；校验顺序 长度 → 内容安全 → 查重 → 头像审核；新用户随机昵称也会避重名；④ §8.6 新增 `users.nickname` 索引（唯一索引列为可选待办）；⑤ 头像存储路径改为 `avatars/<sha256(openid) 前16位>/`，避免头像 fileID 下发给别人时泄露 openid；⑥ 自测 174 → **193 条零失败**（新增 RM-01~06 / PT-01~04 / NK-01~09） |
 
 ---
 
