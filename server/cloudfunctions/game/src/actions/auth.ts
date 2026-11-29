@@ -7,12 +7,56 @@
 
 import { C, db, getDoc, now } from '../shared/db'
 import { ApiError, ERROR, requireString } from '../shared/errors'
+import { assertApprovedMedia, assertTextSafe } from '../shared/contentSecurity'
 import type { ApiContext, UserDoc } from '../shared/types'
 
 /** 随机昵称兜底：玩家一直不改昵称时也有个能看的显示名 */
 function randomNickname(): string {
   const n = Math.floor(1000 + Math.random() * 9000) // 4 位随机数
   return `交大同学${n}`
+}
+
+/** 旧版本昵称没有审核标记时补做微信审核；违规昵称替换为系统安全昵称。 */
+async function approvedNickname(user: UserDoc, openid: string): Promise<string> {
+  if (user.nicknameAuditVersion === 1 && user.nicknameAuditedAt) return user.nickname
+
+  const nickname = typeof user.nickname === 'string' && user.nickname.trim()
+    ? user.nickname.trim().normalize('NFC')
+    : randomNickname()
+
+  try {
+    await assertTextSafe(nickname, openid, 1)
+    await db.collection(C.users).doc(openid).update({
+      data: { nickname, nicknameAuditVersion: 1, nicknameAuditedAt: now() },
+    })
+    return nickname
+  } catch (error) {
+    if (error instanceof ApiError && error.code === ERROR.CONTENT_REJECTED.code) {
+      const fallback = randomNickname()
+      await db.collection(C.users).doc(openid).update({
+        data: { nickname: fallback, nicknameAuditVersion: 1, nicknameAuditedAt: now() },
+      })
+      return fallback
+    }
+    throw error
+  }
+}
+
+/** 旧版本头像没有审核凭证时不再下发，避免历史未审核图片继续展示。 */
+async function approvedAvatarUrl(user: UserDoc, openid: string): Promise<string | undefined> {
+  const avatarUrl = typeof user.avatarUrl === 'string' ? user.avatarUrl : ''
+  if (!avatarUrl) return undefined
+
+  try {
+    await assertApprovedMedia(avatarUrl, openid, 'avatar')
+    return avatarUrl
+  } catch (error) {
+    if (error instanceof ApiError && error.code === ERROR.MEDIA_NOT_APPROVED.code) {
+      await db.collection(C.users).doc(openid).update({ data: { avatarUrl: '' } })
+      return undefined
+    }
+    throw error
+  }
 }
 
 /**
@@ -31,6 +75,8 @@ export async function login(_params: any, ctx: ApiContext) {
       _id: openid,
       openid,
       nickname: randomNickname(),
+      nicknameAuditVersion: 1,
+      nicknameAuditedAt: ts,
       currentLevelId: 'GUIDE', // 所有人从新手引导开始
       createdAt: ts,
       lastLoginAt: ts,
@@ -40,9 +86,12 @@ export async function login(_params: any, ctx: ApiContext) {
     return { nickname: user.nickname, avatarUrl: user.avatarUrl, currentLevelId: user.currentLevelId, isNewUser: true }
   }
 
-  // 老用户：只更新时间，其他不动
+  // 历史版本的昵称和头像也必须补审；未通过的历史头像清空，违规昵称替换为系统昵称。
+  const nickname = await approvedNickname(user, openid)
+  const avatarUrl = await approvedAvatarUrl(user, openid)
+
   await db.collection(C.users).doc(openid).update({ data: { lastLoginAt: ts } })
-  return { nickname: user.nickname, avatarUrl: user.avatarUrl, currentLevelId: user.currentLevelId, isNewUser: false }
+  return { nickname, avatarUrl, currentLevelId: user.currentLevelId, isNewUser: false }
 }
 
 /**
@@ -66,9 +115,12 @@ export async function profile(_params: any, ctx: ApiContext) {
   const list: any[] = (res && res.data) || []
   const totalTimeMs = list.reduce((sum, p) => sum + (p.bestTimeMs || 0), 0)
 
+  const nickname = await approvedNickname(user, openid)
+  const avatarUrl = await approvedAvatarUrl(user, openid)
+
   return {
-    nickname: user.nickname,
-    avatarUrl: user.avatarUrl,
+    nickname,
+    avatarUrl,
     currentLevelId: user.currentLevelId,
     clearedCount: list.length,
     totalTimeMs,
@@ -80,16 +132,27 @@ export async function profile(_params: any, ctx: ApiContext) {
  */
 export async function updateProfile(params: any, ctx: ApiContext) {
   const openid = ctx.openid
-  const nickname = requireString(params, 'nickname')
+  const nickname = requireString(params, 'nickname').normalize('NFC')
 
   // 长度校验：1-16 个字符（中文也算 1 个）
   if (nickname.length > 16) {
     throw new ApiError({ ...ERROR.PARAM_INVALID, message: '昵称不能超过 16 个字符' })
   }
 
-  const avatarUrl = typeof params.avatarUrl === 'string' ? params.avatarUrl.slice(0, 2048) : undefined
+  // 昵称属于用户可编辑文本，必须在写入数据库前通过微信官方审核。
+  await assertTextSafe(nickname, openid, 1)
 
-  const data: Record<string, unknown> = { nickname }
+  const avatarUrl = typeof params.avatarUrl === 'string' ? params.avatarUrl.trim() : undefined
+  if (avatarUrl) {
+    // 不接受任意 HTTPS 地址；头像只能使用当前用户上传并审核通过的云文件。
+    await assertApprovedMedia(avatarUrl, openid, 'avatar')
+  }
+
+  const data: Record<string, unknown> = {
+    nickname,
+    nicknameAuditVersion: 1,
+    nicknameAuditedAt: now(),
+  }
   if (avatarUrl) data.avatarUrl = avatarUrl
   await db.collection(C.users).doc(openid).update({ data })
   return { nickname, avatarUrl }

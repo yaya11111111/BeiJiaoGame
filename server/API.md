@@ -1,4 +1,4 @@
-# 《知行谜站》后端接口契约 v3.10
+# 《知行谜站》后端接口契约 v3.11
 
 负责人：C　｜　状态：**2026-11-26 v3.10 修复房间选关列表缺号（有代码改动，E 无需再补关）**　｜　调用方：D（关卡模块）、E（外层页面）
 
@@ -175,14 +175,21 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | 2004 | 你不在这个房间里 | 回首页 |
 | 2005 | 只有房主可以更换关卡（**不是 2004**，越权的人确实在房间里） | 把换关入口置灰/隐藏，别显示成"房间已关闭" |
 | 3001 | 参数缺失或格式不对 | 开发期报错，别吞掉 |
+| 3002 | 昵称/头像未通过微信内容安全审核（v3.11） | 提示"内容未通过审核，请修改后重试"，把输入框留着让玩家改 |
+| 3003 | 图片格式不支持，或超过 1MB / 750×1334（v3.11） | 提示换一张图；**客户端应先压缩再上传**，别把失败甩给用户 |
+| 3004 | 图片尚未通过审核就拿来用（v3.11） | 说明客户端跳过了 `media.auditImage`，先审再提交，不要重试 |
 | 4001 | 关卡数据缺失 | 提示联系管理员（一般是 C 没导配置） |
 | 4002 | 缺少必要道具（requiredItems 未凑齐） | 提示先去场景里找道具；**不消耗容错次数** |
 | 4003 | 本关时间已到（限时关超时后才提交，v3.8） | 结算页显示"时间到"；正常客户端不会收到 —— 本地计时归零后就不该再上报 |
+| 4004 | 该关卡尚未解锁（v3.11，服务端校验跳关） | 回地图页；正常客户端不会收到 —— 地图上不该给出没解锁的入口 |
 | 5000 | 服务端内部错误 | 提示稍后重试 |
+| 5001 | 内容安全服务暂不可用（v3.11，fail-closed） | 提示"稍后重试"。**不要在这里 fallback 成跳过审核** |
 
-> E 的 `AppShellView.cloudErrorText` 已经按 code 映射了提示文案；**加新错误码要同步去那里加一行**，否则会退化成显示服务端原始 message。`4003` 需要在 E 那边补一行文案。
+> E 的 `AppShellView.cloudErrorText` 已经按 code 映射了提示文案；**加新错误码要同步去那里加一行**，否则会退化成显示服务端原始 message。v3.11 新增的 `3002 / 3003 / 3004 / 4004 / 5001` 都需要 E 补文案。
+>
+> v3.11 内容安全相关接口的完整接入步骤见 **`内容安全审核与媒体上传-接入说明.md`**（同目录）。
 
-## 3. 数据表（云开发数据库，共 11 个集合）
+## 3. 数据表（云开发数据库，共 13 个集合）
 
 ### `users` — 用户档案
 `_id` 就是 openid。
@@ -190,8 +197,10 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `openid` | string | 微信身份标识，不对外下发 |
-| `nickname` | string | 玩家自设昵称，1–16 字符 |
-| `avatarUrl` | string? | 头像。可以是云存储 fileID（`cloud://…`）或 https 地址，由客户端自己上传后写入。服务端只截断到 2048 字符，**不校验来源** |
+| `nickname` | string | 玩家自设昵称，1–16 字符。**v3.11 起写入前必须过 `msgSecCheck`** |
+| `nicknameAuditVersion` | number? | v3.11：`1` = 当前昵称已通过本版审核。老数据没有这个字段，登录时会补审 |
+| `nicknameAuditedAt` | number? | v3.11：最近一次昵称审核通过的毫秒时间戳 |
+| `avatarUrl` | string? | 头像。**v3.11 起只接受 `cloud://` 且必须由 `media.auditImage` 审过**（服务端按 fileID 查 `media_audits` 凭证）；https 地址会被 3004 拒绝 |
 | `createdAt` / `lastLoginAt` | number | 毫秒时间戳 |
 | `currentLevelId` | string | 最近进入的关卡（`GUIDE` / `L01`…） |
 
@@ -310,7 +319,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 写入按 `(levelId, itemId)` / `(levelId, eggId)` 去重，**幂等**（重玩多次只算一次）。
 
 ### `saves` — 双人关卡存档（v3.3 / FR-15）
-`_id` 由服务端自动生成。**索引键是 `pairKey + levelId`，不含 `roomCode`** —— 房间会因「房主退出即关房」消失，存档必须活过房间。
+新存档的 `_id` 由 `pairKey` 和 `levelId` 的摘要生成，旧存档沿用原 `_id`。**索引键是 `pairKey + levelId`，不含 `roomCode`**，因此重新组队仍可找到原存档。
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
@@ -376,6 +385,30 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | `bestRecords` | 每关最佳合作记录，只留更好的那次 |
 | `badges` | 已达成的徽章 id 列表（读取时按 `clearedCount` 现算，库里这份只作留档） |
 
+### `media_audits` — 头像审核凭证（**v3.11 新增，需建表**）
+
+一张表装两种文档，靠 `_id` 前缀区分。**客户端不可直接读写，只由云函数维护。**
+
+| `_id` 形态 | 作用 | 关键字段 |
+|---|---|---|
+| 32 位 hex（随机票据） | `media.prepareUpload` 签发、`media.auditImage` 消费 | `openid` / `purpose` / `cloudPath` / `status`（issued→processing→approved/rejected/failed）/ `expiresAt`（10 分钟） |
+| `approved_<sha256(fileID)>` | 审核通过索引，`auth.updateProfile` 用 `assertApprovedMedia` 校验 | `openid` / `purpose` / `approvedFileID` / `status: 'approved'` |
+
+> 为什么按 fileID 的 sha256 建索引，而不是加复合索引：`_id` 是天然唯一键，
+> 不需要在控制台额外建索引，也不会因为索引没建而全表扫。
+
+### `feedback_uploads` — 反馈截图票据（**v3.11 新增，需建表**）
+
+| 字段 | 说明 |
+|---|---|
+| `_id` | 32 位 hex 票据 |
+| `openid` / `cloudPath` / `expiresAt` | 归属与 10 分钟有效期 |
+| `status` | `issued` → `processing` → `ready` → `submitted`（失败为 `failed`） |
+| `sourceFileID` / `feedbackFileID` | 用户上传的原图 / 服务端转存到私有 `feedback/` 目录后的 fileID |
+
+> 反馈截图**不做内容审核**（是玩家主动交给管理员的材料），但票据保证
+> 「这条 fileID 是本人刚传上来的」，防止拿任意 fileID 往反馈里塞别人的图。
+
 ---
 
 ## 4. 接口明细
@@ -395,9 +428,37 @@ npm run build            # 等价于 tsc -p tsconfig.json
 
 #### `auth.updateProfile`
 - 入参：`{ nickname, avatarUrl? }`
-  - `nickname`：1–16 字符，去首尾空格
-  - `avatarUrl`：可选。客户端先用 `wx.cloud.uploadFile` 传到云存储拿到 fileID 再传进来（见 §6）。只传昵称时不会清掉已有头像
+  - `nickname`：1–16 字符，去首尾空格。**v3.11 起写入前必过微信 `msgSecCheck`**，违规 → `3002`，审核服务不可用 → `5001`
+  - `avatarUrl`：可选，**v3.11 起只接受审核通过的 `cloud://` fileID**。
+    必须按 `media.prepareUpload` → `wx.cloud.uploadFile` → `media.auditImage` 的三步走完再传进来，
+    传 https 地址或没审过的 fileID 一律 `3004`。只传昵称时不会清掉已有头像
 - 出参：`{ nickname, avatarUrl? }`
+- **审核服务不可用时是 fail-closed（`5001`），不会"跳过审核先存着"** —— 这是可审核性要求，不要改成 fallback
+
+### 媒体上传与内容安全（v3.11 新增）
+
+> 完整步骤、客户端代码示例、对照检查表见 **`内容安全审核与媒体上传-接入说明.md`**。
+
+#### `media.prepareUpload`
+签发一个**只能用一次**的头像上传路径（10 分钟有效）。
+- 入参：`{ purpose: 'avatar' }`，其他值 → 3001
+- 出参：`{ ticketId, cloudPath, expiresAt }`
+- 客户端拿 `cloudPath` 直接 `wx.cloud.uploadFile`，上传后把 `{ ticketId, fileID }` 交给 `media.auditImage`
+
+#### `media.auditImage`
+服务端下载这张图 → 校验格式/大小/尺寸 → 调微信 `imgSecCheck` → 通过后**转存到 `avatars/`**。
+- 入参：`{ ticketId, fileID }`
+- 出参：`{ fileID, approved: true }`。**这个返回的 fileID 才是能写进资料的**
+- 违规 → `3002`；格式/大小/尺寸不合规 → `3003`；票据不是本人的、过期的、fileID 不匹配 → `3004`
+- 同一票据重复调用是幂等的，直接返回第一次的结果，不会重复审核、不会重复扣额度
+- 限制：≤ 1MB、宽 ≤ 750、高 ≤ 1334，只收 JPG / PNG / GIF
+
+#### `media.prepareFeedbackUpload` + `media.completeFeedbackUpload`
+反馈截图专用，**不做内容审核**，只验证「是本人刚传的 + 是张合法图片」。
+- `prepareFeedbackUpload` 入参 `{}` → 出参 `{ ticketId, cloudPath, expiresAt }`
+- `completeFeedbackUpload` 入参 `{ ticketId, fileID }` → 出参 `{ fileID, ticketId, uploaded: true }`，
+  服务端把图转存到私有 `feedback/` 目录（**客户端无读权限**）
+- 限制：≤ 5MB、宽高 ≤ 4096，只收 JPG / PNG / GIF；票据无效 → `3001`
 
 ### 房间
 
@@ -616,18 +677,43 @@ npm run build            # 等价于 tsc -p tsconfig.json
 - **双人一局只结算一次（v3.8，T9）**：房间文档记 `clearedRunAt = 房间当时的 startedAt`，
   在事务里抢占。抢不到的那一端走 `duplicate` 分支，**不重复写 cleared、不重复加 `playCount`、不重复发结算事件**。
   换关 / 重开会让 `startedAt` 变化，所以「新的一局」自然可以再次结算，不用额外清理标记。
+- **必须先解锁才能提交（v3.11，T6）**：服务端在判题之前校验解锁资格，口径与 `room.playableLevelIds` 完全一致
+  （`highestPlayable = max(最远到达, 最远通关 + 1)`）。放行三种情况：
+  1. `GUIDE`（所有人的初始关，不需要任何记录）；
+  2. `progress` 里已有该关 `unlocked` / `cleared` 记录（含重玩）；
+  3. 该关序号 ≤ `highestPlayable`（兼容「只有最远通关那一关有记录」的老数据）。
+  其余一律 **4004**，不写任何进度、不进榜、不解锁下一关。
+  > 以前完全不校验：改包直接 `level.submit` 就能白拿通关记录，连带刷榜、白解锁后续关卡。
+- **双人提交的房间校验（v3.11）**：传了 `code` 时，判题前先校验
+  ①房间存在（否则 2001）②本人在房里（否则 2004）③房间在 `playing` 且 `startedAt > 0`（否则 3001）
+  ④提交的关 == 房间当前关（否则 3001）。以前只在答对后的结算里间接碰了下房间，相当于没校验。
+  不传 `code`（单人局）跳过这一段。
 
 ### 事件与同步
 
 #### `event.publish`
 把动作广播给房间里另一视角。
-- 入参：`{ code, type, payload, levelId? }`
-  - `type`：**只校验「非空字符串」，服务端没有白名单**。约定取值为
-    `join` / `clue` / `pickup` / `submit` / `chat` / `hint` / `result` / `metric`
-    （见《核心功能模块详细需求与设计》§6.4）。
-    传别的字符串也能写进库，但客户端回放时不认识，等于白写一条事件（见 §10 T4：要不要补白名单）
-  - `levelId` 是**服务端字段**（2026-10-10 加），**建议每次都传**，这样服务端才能按关过滤/清理事件；`payload` 里那份如果已经在传可以保留，不影响
-  - 但**关卡同步本身不靠它** —— D 的同步读的是 `payload.levelId`，那份**必须保留**
+- 入参：`{ code, type, payload, levelId }`
+  - `type`：**v3.11 起是白名单**，只收 9 种：
+    `train` / `pickup` / `use` / `reveal` / `scene` / `result` / `start` / `close` / `leave`。
+    其它字符串（包括 `chat`、`clue`、`hint`）一律 **3001**。
+    当前版本没有游戏内文字聊天入口，服务端不接收任意文本事件。
+  - `payload`：**键也要白名单**，按 type 逐项校验（多一个字段就是 3001）：
+
+    | type | 允许的 payload 键 |
+    |---|---|
+    | `train` | `snapshot` / `levelId` / `runId`；`snapshot` 内只允许 `version, revision, a, b, c, d, eightChecked, phase, route, routeTime, running` |
+    | `pickup` | `nodeId` / `itemIds` / `levelId` / `runId` |
+    | `use` | `nodeId` / `consumed` / `produced` / `levelId` / `runId` |
+    | `reveal` | `nodeId` / `levelId` / `runId` |
+    | `scene` | `viewId` / `sceneId` / `levelId` / `runId` |
+    | `result` | `status` / `elapsedSec` / `failureReason` / `levelId` / `runId` |
+    | `start` / `close` / `leave` | `levelId` / `runId` |
+
+    另：整个 payload 序列化后 ≤ 16KB，超出 → 3001。现有客户端 `LevelSync.ts` 发的结构已经与之对齐，不用改。
+  - `levelId`：**必传**且必须在 `LEVEL_ORDER` 里，否则 3001；**并且必须等于 `payload.levelId`**，
+    两者不一致 → 3001（以前服务端两份都存，不一致时按关过滤会串关）
+  - `close` 是卸载时的收尾事件，**允许**在房间已切回 `waiting` 后迟到；其余类型要求房间处于 `playing` 且 `levelId` 是当前关，否则 3001
   - 房间已关闭 → **2003**（这时候另一个人可能还在 `players` 里，所以这条校验不能省）
 - 出参：`{ seq, ts, levelId }`
 
@@ -684,10 +770,19 @@ npm run build            # 等价于 tsc -p tsconfig.json
 - 入参（**完全按 E 已实现的 `Feedback.ts`**）：
   `{ category, content, screenshotFileId, context: { levelId, levelTitle, mode, viewId, page, roomCode, submittedAt }, clientVersion }`
   - `category`：`bug` / `stuck` / `suggestion` / `newmode`
-  - `content`：5–300 字；`screenshotFileId` 没传就是 `''`（截图客户端自己传云存储 `feedback/` 目录）
-  - `context` 整体可选，缺字段按空串处理，不逐个报参数错
+  - `content`：5–300 字
+  - **`screenshotFileId` + `screenshotTicketId`（v3.11 起）**：带图必须两个都传，且必须成对。
+    流程是 `media.prepareFeedbackUpload` → `wx.cloud.uploadFile` → `media.completeFeedbackUpload`
+    → 把返回的 fileID 和票据 id 一起传给 `feedback.submit`。**只传 `screenshotFileId` 不传票据 → 3001**，
+    这样别人没法拿任意 fileID 往反馈里塞图。不带图就两个都不传
+  - `context` 整体可选，缺字段按空串处理，不逐个报参数错。
+    **v3.11 起 context 走白名单**：`levelId` 必须在 `LEVEL_ORDER` 里、`mode` 只收 `solo|duo`、
+    `viewId` 只收 `A|B`、`page` 只收 `[a-z0-9_-]{1,32}`、`roomCode` 必须是 6 位房间码、
+    `clientVersion` 只收 `[a-z0-9._-]{1,32}`；不合规的值**静默存空串**（不报错，避免整条反馈提交失败）。
+    `levelTitle` 不再接受客户端传值，一律由服务端按 `levelId` 查 `levels`
 - 出参：`{ feedbackId, createdAt }`
 - 服务端补 `openid` / `createdAt` / `status:'open'`。`submittedAt` 只存不用，统计以 `createdAt` 为准
+- 带图时 `feedbackId` 固定为 `fb_<ticketId>`：同一票据重复提交（网络重试）**不会产生第二条反馈**
 - `category` 不在枚举、`content` 长度不对 → **3001**（message 会原样显示在 E 的表单下方，写人话）
 - **首版不提供 `feedback.list`**：反馈只给 C 看，C 直接在控制台查集合。玩家之间不该互看反馈，E 不做「我的反馈列表」页，界面上的「已提交」只是本机回执
 - 管理端查看方式见下面 `admin.feedback.list`（v3.4）。**玩家侧的 `feedback.list` 仍然不做**
@@ -711,7 +806,10 @@ npm run build            # 等价于 tsc -p tsconfig.json
   - `limit`：默认 20，**上限 100**（超过按 100 取）
   - `before`：`createdAt` 游标，返回**严格小于**它的记录；首页不传
 - 出参：`{ list: [...], hasMore, nextBefore }`
-  - `list[]`：`{ feedbackId, openid, category, content, screenshotFileId, levelId, levelTitle, mode, viewId, page, roomCode, clientVersion, submittedAt, createdAt, status }`
+  - `list[]`：`{ feedbackId, openid, category, content, screenshotFileId, screenshotTempUrl, levelId, levelTitle, mode, viewId, page, roomCode, clientVersion, submittedAt, createdAt, status }`
+  - **`screenshotTempUrl`（v3.11）**：反馈截图的临时预览链接，**10 分钟有效**，每次拉列表重新签发。
+    反馈截图存在客户端读不到的私有 `feedback/` 目录，只有这里会给管理员换成可访问的 URL；
+    签发失败时是空串（正文照常显示）。字段一定存在，不用判 `undefined`
   - `hasMore`：多取一条判断，`true` 时客户端/调用方立即用 `nextBefore` 再拉一页
   - `nextBefore`：本页最后一条的 `createdAt`；空页原样返回传入的 `before`，不会卡死
 - 按 `createdAt` 倒序。**用游标不用 skip** —— 反馈持续新增，skip 分页会被新数据顶出重复项
@@ -943,17 +1041,51 @@ L06 却有一条 unlocked（在 L06 里提交失败/超时也会留下）。这�
 
 **客户端一律不许直接读写数据库**，只能调云函数。否则「只下发当前视角线索」这条约束会被绕过。
 
-### 云存储（头像上传，2026-10-12 新增）
+### 云存储（头像 / 反馈截图，**v3.11 改为「隔离区 + 服务端转存」**）
 
-客户端用 `wx.cloud.uploadFile` **直传**到 `avatars/` 目录，**不经过云函数**，所以：
+**旧做法（v3.10 及以前）**：客户端 `wx.cloud.uploadFile` 直传 `avatars/`，把 fileID 交给 `auth.updateProfile`。
+问题是服务端完全不校验来源和内容 —— 客户端能往资料里塞任何 `cloud://` 路径，也能传任意图片。
 
-1. **云存储权限**：云开发控制台 → 云存储 → **权限设置** → 选「**所有用户可读，仅创建者可读写**」
-   （这是默认值；如果被改成「仅管理端可读写」，客户端上传会直接报权限错误）
-2. **不用预建目录**：`avatars/` 第一次上传会自动出现，云存储没有"新建文件夹"这个操作
-3. **环境要一致**：`wx.cloud.init` 的 `env` 必须和云函数所在的云开发环境是同一个，否则 fileID 换不出临时链接
-4. **真机域名**：如果头像用的是微信头像 https 地址（域名 `thirdwx.qlogo.cn`），必须在 mp 后台 → 开发管理 → 开发设置 → **downloadFile 合法域名**里加上，否则开发工具能显示、真机白图
+**新做法（v3.11）**：
 
-上传链路（客户端 `WechatCloud.ts`，E 已实现）：`wx.chooseMedia` 选图 → `uploadFile({ cloudPath: 'avatars/{ts}-{rand}.{ext}' })` → 拿到 `fileID`（`cloud://…`）→ 调 `auth.updateProfile` 存进 `users.avatarUrl` → 显示时用 `wx.cloud.getTempFileURL` 换临时链接。**临时链接有有效期，重复进入时重新换一次。**
+```
+客户端 uploadFile → quarantine/<openid>/<ticketId>.bin   ← 客户端可写，不可读
+        ↓  media.auditImage（云函数身份下载 + imgSecCheck）
+云函数 uploadFile → avatars/<openid>/<ticketId>.<ext>    ← 客户端只读，不可写
+        ↓  返回 fileID
+auth.updateProfile(avatarUrl = 审核通过的 fileID)
+```
+
+需要在控制台做三件事：
+
+1. **建集合**：`media_audits`、`feedback_uploads`，权限都收紧到「**仅管理端可读写**」（客户端只能经云函数）。
+2. **配存储安全规则**：云开发控制台 → 云存储 → **权限设置 → 安全规则**，粘贴
+   `server/cloud-storage-security-rules.json` 的内容：
+
+   ```json
+   {
+     "read": "/^avatars\\//.test(resource.path)",
+     "write": "resource.openid == auth.openid && (/^quarantine\\//.test(resource.path) || /^feedback_uploads\\//.test(resource.path))"
+   }
+   ```
+
+   规则含义：`avatars/` 所有人可读；客户端只能写自己 `quarantine/`、`feedback_uploads/` 下的对象；
+   `feedback/`、`avatars/` 的写入只有云函数能做（云函数用管理端身份，不受这条规则限制）。
+   > 如果控制台报规则语法不通过，先用「自定义安全规则」的表达式形式逐条试，
+   > 并在真机上确认「客户端上传 quarantine → 失败」和「客户端读 feedback/ → 失败」这两条负向验证。
+3. **云函数 openapi 权限**：`cloudfunctions/game/config.json` 已经在仓库里，内容是
+   `permissions.openapi = ["security.msgSecCheck", "security.imgSecCheck"]`。
+   **这个文件必须和云函数一起上传**，否则 `cloud.openapi.security` 是 `undefined`，
+   `assertTextSafe` 会 fail-closed 抛 5001 —— 表现是**登录都进不去**，不只是改不了昵称。
+
+其它与旧版一致的点：
+
+- **不用预建目录**：`avatars/`、`quarantine/`、`feedback/` 第一次上传会自动出现
+- **环境要一致**：`wx.cloud.init` 的 `env` 必须和云函数同一个云开发环境，否则 fileID 换不出临时链接
+- **显示头像**：`avatarUrl` 现在是 `cloud://` fileID，**Cocos 不能直接加载**，必须先
+  `wx.cloud.getTempFileURL` 换成 https 再交给图片组件；临时链接有有效期，重复进入时重新换一次
+- **真机域名**：头像/榜单里的 https 头像如果是 `thirdwx.qlogo.cn`，要在 mp 后台 → 开发管理 → 开发设置 →
+  **downloadFile 合法域名**里加上
 
 ## 7. levels 种子数据（C 维护）
 
@@ -1101,28 +1233,24 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | v3.7 | 2026-11-16 | **文档对齐实现（零代码改动）**，消化《后端黑盒测试用例集》附录 A 的 A1–A7：① `room.create` 明确 `levelId` 必传且**区分大小写**，`room.setLevel` 则 `toUpperCase`；② `room.start` 越权明确为 **3001**（与 `setLevel` 的 2005 不同，客户端改用 `isHost` 判断）；③ 存档接口名统一为 **`save.write`**（设计文档 §4.7 里的 `save.save` 已改）；④ `event.publish` 的 `type` 明确**只校验非空、无白名单**；⑤ `event.pull` 的 `sinceSeq` 非法按 0 处理（= 全量重放），与 `room.sync` 报 3001 的差异写清；⑥ `level.submit` 次数耗尽后第 N+1 次按"新一局第一答"处理、`remainAttempts=N-1`；⑦ 新增 **§10 待办**，登记 A8/A9/A10 与 5 条代码侧遗留项 |
 | v3.9 | 2026-11-20 | **双人榜改「一队一条」**（E 反馈：双人榜只能显示一个人，且 E 只能在展示层去重兜底）：① `scores` 双人记录从一人一条改为**按 `pairKey` 聚合**，`_id = duo_<sha256(pairKey+levelId) 前 32 位>`，成员写 `openids`，`openid` 空串、不再写 `partnerOpenid`；② `rank.level` 每行新增 **`players: [{nickname,avatarUrl,isMe}]`**，`total`/`rank`/`mine` 改**队伍口径**；平级 `nickname`/`avatarUrl` 保留兼容（取 `players[0]`，保证非空）；③ 双人 `mine` 改为「我参与过的最快队记录」，`rankOf()` 与榜单查询共用 `boardFilter()` 保证名次一致；④ 双人榜带 `openids: _.exists(true)`，v3.8 旧记录自动过滤，**无需清库**；⑤ `level.submit` 双人分支只写一条队记录（原来每人写一条），返回体形状不变；⑥ 新增索引 `scores(openids+levelId+mode+timeMs)`；⑦ 自测补到 **79 条零失败**（新增双人队粒度 / 换搭档另起记录 / `players` 形状共 20 条） |
 | v3.10 | 2026-11-26 | **修复房间「本局关卡」列表缺号/跳关**（E 已删掉客户端补全去重，要求后端保证）：① `playableLevelIds` 改为按 `max(最远到达, 最远通关+1)` 补前缀，**保证是 LEVEL_ORDER 的连续前缀、无重复**（现场 `0 1 2 3 4 6` 的成因是 L05 从没有 `progress` 行、L06 却有 unlocked 行）；② 列表**只保留 `levels` 里真实存在的关**（查询异常跳过过滤，不清空）；③ **快照 `levelId` 必在列表内**，不在则收敛到最后一关并落库（`room.sync` 顺手纠正）；④ `room.create` 把请求关卡**收敛到建房者自己可玩的最后一关**（以前能直接开 L10，进去提交一次就留下超前进度）；⑤ `level.submit` 结算后**服务端自动补写下一关 `unlocked`**（双人补双方，只增不减），不再依赖客户端 `progress.save`（客户端一直没接）；⑥ `LEVEL_ORDER` 收归 `shared/rules.ts` 一份，`level.ts` 与 `room.ts` 共用；⑦ `timeLimitSec` 由 `build-seed.js` 搬进种子，兜底表按客户端对齐（L01 480 / L02 600 / … / L10 3600）；⑧ 新增 `admin.repairProgress`（默认 dryRun，只增不减，补历史缺行、只报告重复行） |
+| v3.11 | 2026-11-27 | **用户生成内容合规（为了过微信审核）**：① 昵称写入前必过 `security.msgSecCheck v2`（`shared/contentSecurity.ts`），**fail-closed**，违规 3002、服务不可用 5001；老用户登录时补审，违规老昵称换成 `交大同学XXXX`；② 头像改为「隔离区 + 服务端转存」：`media.prepareUpload` 签票据 → 客户端传 `quarantine/` → `media.auditImage` 服务端 `imgSecCheck` + 转存 `avatars/`，`auth.updateProfile` 只接受审过的 `cloud://` fileID，否则 3004；③ 新增 `media.prepareFeedbackUpload` / `media.completeFeedbackUpload`，反馈截图走票据 + 转存私有 `feedback/`，`admin.feedback.list` 新增 `screenshotTempUrl`（10 分钟）；④ 新增 `media_audits` / `feedback_uploads` 两个集合与 `config.json`（openapi 权限）、云存储安全规则；⑤ `event.publish` 补 **type + payload 键双重白名单**（结 T4），`payload.levelId` 必须等于 `levelId`；⑥ `level.submit` 补**解锁校验**（结 T6，新错误码 **4004**）+ **双人房间校验**（2001/2004/3001）；⑦ `feedback.submit` 的 `context` 全字段白名单，`levelTitle` 改由服务端查库；⑧ 新错误码 3002 / 3003 / 3004 / 4004 / 5001；⑨ 自测补到 **167 条零失败**（新增 T6 / 房间校验 / 昵称审核 / 头像审核 / 反馈票据 / 事件白名单共 44 条） |
 
 ---
 
 ## 10. 待办 / 已知问题
 
 来源：`《知行谜站》后端黑盒测试用例.md` 附录 A。A1–A7 已在 v3.7 按「改文档」结案；
-**T7 / T9 / T10 已在 v3.8 修复**（回归用例 SV-15 / SUB-27 / SUB-28，见下表的「状态」列）。
-剩下的 T1–T6、T8 是代码侧或产品语义侧还没动的部分，**不影响当前联调**，但答辩/正式上线前要清。
+**T7 / T9 / T10 已在 v3.8 修复**，**T4 / T6 已在 v3.11 修复**。
+剩下的 T1 / T2 / T3 / T5 / T8 是代码侧或产品语义侧还没动的部分，**不影响当前联调**，但答辩/正式上线前要清。
 
 | 编号 | 对应 | 问题 | 影响面 | 建议处理 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
 | T1 | A2 | `room.create` 不归一大小写，`room.setLevel` 会 `toUpperCase`，两个接口口径不一致 | 客户端传小写 `l01` 建房会失败，换关却成功 | 在 `room.create` 的 `requireString` 后同样 `toUpperCase` | P2 | 未修 |
 | T2 | A3 | `room.start` 越权报 3001，`room.setLevel` 越权报 2005 | 客户端没法用统一错误码判断"越权" | 统一为 `2005`（但要先确认 E 的 `cloudErrorText` 不需要特判） | P2 | 未修 |
 | T3 | A7 | 次数耗尽后第 N+1 次提交直接重开一局，没有失败冷却 | 玩家可以连点刷次数，容错次数形同虚设 | 加 `failedAt` + 冷却（例如 10 秒）或"退出重进才重开"，需 D 确认关卡节奏 | P1 | 未修 |
-| T4 | A5 | `event.publish` 不校验 `type` 白名单 | 脏类型事件会占 `seq`、被对端丢弃，排查困难 | 按 `join/clue/pickup/submit/chat/hint/result/metric` 加白名单，非法报 3001 | P2 | 未修 |
+| T4 | A5 | `event.publish` 不校验 `type` 白名单 | 脏类型事件会占 `seq`、被对端丢弃，排查困难 | 按 `join/clue/pickup/submit/chat/hint/result/metric` 加白名单，非法报 3001 | P2 | **v3.11 已修**：type + payload 键**双重**白名单，实际白名单以客户端真实发出的 `train/pickup/use/reveal/scene/result/start/close/leave` 为准 |
 | T5 | A6 | `event.pull` 的 `sinceSeq` 非数字静默按 0，会把整局历史重放 | 客户端漏传参数 → 画面重放上一局操作 | 与 `room.sync` 统一为非法报 3001（需 E 确认没有地方依赖这个宽容） | P1 | 未修 |
-| T1 | A2 | `room.create` 不归一大小写，`room.setLevel` 会 `toUpperCase`，两个接口口径不一致 | 客户端传小写 `l01` 建房会失败，换关却成功 | 在 `room.create` 的 `requireString` 后同样 `toUpperCase` | P2 | 未修 |
-| T2 | A3 | `room.start` 越权报 3001，`room.setLevel` 越权报 2005 | 客户端没法用统一错误码判断"越权" | 统一为 `2005`（但要先确认 E 的 `cloudErrorText` 不需要特判） | P2 | 未修 |
-| T3 | A7 | 次数耗尽后第 N+1 次提交直接重开一局，没有失败冷却 | 玩家可以连点刷次数，容错次数形同虚设 | 加 `failedAt` + 冷却（例如 10 秒）或"退出重进才重开"，需 D 确认关卡节奏 | P1 | 未修 |
-| T4 | A5 | `event.publish` 不校验 `type` 白名单 | 脏类型事件会占 `seq`、被对端丢弃，排查困难 | 按 `join/clue/pickup/submit/chat/hint/result/metric` 加白名单，非法报 3001 | P2 | 未修 |
-| T5 | A6 | `event.pull` 的 `sinceSeq` 非数字静默按 0，会把整局历史重放 | 客户端漏传参数 → 画面重放上一局操作 | 与 `room.sync` 统一为非法报 3001（需 E 确认没有地方依赖这个宽容） | P1 | 未修 |
-| T6 | A8 | **`level.submit` 不校验该关是否已解锁**，知道答案即可直通任意关 | 可绕过解锁链直接通关 L10；`unlocks` 也会一次性全开 | 提交前校验 `progress` 存在且 `status ∈ {unlocked, cleared}`，否则 3001 | **P0** | 未修 |
+| T6 | A8 | **`level.submit` 不校验该关是否已解锁**，知道答案即可直通任意关 | 可绕过解锁链直接通关 L10；`unlocks` 也会一次性全开 | 提交前校验 `progress` 存在且 `status ∈ {unlocked, cleared}`，否则 3001 | **P0** | **v3.11 已修**：报 **4004**（不是 3001），口径与 `room.playableLevelIds` 完全一致（`max(最远到达, 最远通关+1)`），兼容「只有最远通关那关有记录」的老数据 |
 | T7 | A9 | 未开局就 `save.write` 时 `pairKey` 取自 `players`，房主离开后 `players` 只剩一人，键变了 | 该场景下存档读不回，违反 FR-15「房间关闭后仍可恢复」 | 在移除成员**之前**冻结 `sessionPlayers` | **P0** | **v3.8 已修**：`room.leave` 冻结 + `save.*` 首次调用兜底，两条顺序都覆盖 |
 | T8 | A10 | 「保存时暂停倒计时」只冻结了 `elapsedSec`，服务端无 `pausedAt`，暂停期间的时间由客户端决定 | 客户端若在处理 `elapsedSec` 时算错，等于没有暂停 | 与 D/E 确认暂停是纯客户端行为；若是，在 `save.write` 文档里写明「`elapsedSec` 由客户端在暂停瞬间取值，服务端只存不算」 | P1 | 未修 |
 | T9 | 前端缺陷 2 | 双人同一局两端各调一次 `level.submit`，服务端没有按局防重 | 同一局重复上报：`clearSaveForRoom` 重复执行、`result` 事件可能重复；一局提交次数不可信 | 局级幂等键 `roomCode + startedAt` | P1 | **v3.8 已修**：`rooms.clearedRunAt` + 事务抢占，重复的一端返回 `duplicate: true` 且不写任何东西 |

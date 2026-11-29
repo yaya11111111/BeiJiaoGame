@@ -1,0 +1,4 @@
+{
+  "read": "/^avatars\\//.test(resource.path)",
+  "write": "resource.openid == auth.openid && (/^quarantine\\//.test(resource.path) || /^feedback_uploads\\//.test(resource.path))"
+}

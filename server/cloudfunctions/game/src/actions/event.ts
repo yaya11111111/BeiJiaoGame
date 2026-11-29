@@ -14,25 +14,85 @@
 
 import { C, db, getDoc, nextSeq, now } from '../shared/db'
 import { ApiError, ERROR, requireString } from '../shared/errors'
+import { LEVEL_ORDER } from '../shared/rules'
 import type { ApiContext, RoomDoc } from '../shared/types'
 
 /** 一次最多拉多少条。防止有人攒了一堆事件把单次返回撑爆 */
 const PULL_LIMIT = 200
+const ROOM_EVENT_TYPES = new Set([
+  'train', 'pickup', 'use', 'reveal', 'scene', 'result',
+  'start', 'close', 'leave',
+])
+const REPORT_TYPES = new Set(['level:enter', 'level:exit', 'level:finish'])
+const MAX_EVENT_PAYLOAD_CHARS = 16 * 1024
+const EVENT_PAYLOAD_KEYS: Record<string, string[]> = {
+  train: ['snapshot', 'levelId', 'runId'],
+  pickup: ['nodeId', 'itemIds', 'levelId', 'runId'],
+  use: ['nodeId', 'consumed', 'produced', 'levelId', 'runId'],
+  reveal: ['nodeId', 'levelId', 'runId'],
+  scene: ['viewId', 'sceneId', 'levelId', 'runId'],
+  result: ['status', 'elapsedSec', 'failureReason', 'levelId', 'runId'],
+  start: ['levelId', 'runId'],
+  close: ['levelId', 'runId'],
+  leave: ['levelId', 'runId'],
+}
 
 /**
  * event.publish —— 发布一条房间事件
- * type 建议用：clue / pickup / submit / chat / hint / result
+ * 仅接受当前客户端实现的结构化同步事件；不开放任意文本事件或聊天事件。
  */
 export async function publish(params: any, ctx: ApiContext) {
   const openid = ctx.openid
   const code = requireString(params, 'code').toUpperCase()
   const type = requireString(params, 'type')
-  const payload = params.payload || {}
+  if (!ROOM_EVENT_TYPES.has(type)) {
+    // 当前版本没有游戏内文字聊天入口，不能接受 chat 或任意自定义事件。
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '当前版本不支持该房间事件类型' })
+  }
+
+  const payload = params.payload === undefined ? {} : params.payload
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '事件 payload 必须是对象' })
+  }
+  let payloadSize = 0
+  try {
+    payloadSize = JSON.stringify(payload).length
+  } catch (_error) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '事件 payload 格式不正确' })
+  }
+  if (payloadSize > MAX_EVENT_PAYLOAD_CHARS) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '事件内容过大' })
+  }
+  const allowedKeys = EVENT_PAYLOAD_KEYS[type] || []
+  if (Object.keys(payload).some((key) => allowedKeys.indexOf(key) < 0)) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '事件包含不支持的字段' })
+  }
+  if (type === 'train') {
+    const snapshot = payload.snapshot
+    const snapshotKeys = [
+      'version', 'revision', 'a', 'b', 'c', 'd', 'eightChecked',
+      'phase', 'route', 'routeTime', 'running',
+    ]
+    if (
+      !snapshot
+      || typeof snapshot !== 'object'
+      || Array.isArray(snapshot)
+      || Object.keys(snapshot).some((key) => snapshotKeys.indexOf(key) < 0)
+    ) {
+      throw new ApiError({ ...ERROR.PARAM_INVALID, message: '列车状态快照格式不正确' })
+    }
+  }
 
   // levelId 提升为服务端字段（2026-10-10）：
   // 之前只是客户端塞在 payload 里的口头约定，服务端既不过问也无法按关过滤/清理。
   // 仍然可选（缺省空字符串）——个人埋点和房间级事件都走这个接口。
-  const levelId = typeof params.levelId === 'string' ? params.levelId : ''
+  const levelId = typeof params.levelId === 'string' ? params.levelId.trim() : ''
+  if (!levelId || LEVEL_ORDER.indexOf(levelId) < 0) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '事件关卡编号缺失或不正确' })
+  }
+  if (payload.levelId !== levelId) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '事件载荷与关卡编号不一致' })
+  }
 
   const room: RoomDoc | null = await getDoc(C.rooms, code)
   if (!room) throw new ApiError(ERROR.ROOM_NOT_FOUND)
@@ -42,6 +102,15 @@ export async function publish(params: any, ctx: ApiContext) {
   // 房间关了就不再接受新事件（房主离开会把房间关掉，见 room.leave）。
   // 注意这时候另一个人可能还在 players 里，光靠 NOT_IN_ROOM 拦不住，必须显式判 status
   if (room.status === 'closed') throw new ApiError(ERROR.ROOM_CLOSED)
+  // close 是关卡卸载时的收尾事件，可能在房间切换为 waiting 后迟到；
+  // 它只允许记录，不允许携带新的游戏状态。其余事件必须属于正在进行的当前关卡。
+  if (type === 'close') {
+    if (payload && Object.keys(payload).some((key) => key !== 'levelId' && key !== 'runId')) {
+      throw new ApiError({ ...ERROR.PARAM_INVALID, message: 'close 事件不允许携带额外内容' })
+    }
+  } else if (room.status !== 'playing' || room.levelId !== levelId) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '房间未处于对应关卡的进行状态' })
+  }
 
   // seq 由服务端统一分配，保证房间内事件有全序，客户端才能按序回放
   const seq = await nextSeq(code)
@@ -122,7 +191,19 @@ export async function pull(params: any, ctx: ApiContext) {
 export async function report(params: any, ctx: ApiContext) {
   const openid = ctx.openid
   const type = requireString(params, 'type')
-  const levelId = typeof params.levelId === 'string' ? params.levelId : ''
+  if (!REPORT_TYPES.has(type)) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '埋点类型不正确' })
+  }
+  const levelId = typeof params.levelId === 'string' ? params.levelId.trim() : ''
+  if (levelId && LEVEL_ORDER.indexOf(levelId) < 0) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '埋点关卡编号不正确' })
+  }
+  const extra = params.extra && typeof params.extra === 'object' && !Array.isArray(params.extra)
+    ? params.extra
+    : {}
+  if (JSON.stringify(extra).length > 2048) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '埋点附加数据过大' })
+  }
 
   await db.collection(C.events).add({
     data: {
@@ -134,7 +215,7 @@ export async function report(params: any, ctx: ApiContext) {
       senderId: openid,
       seq: 0, // 个人埋点不参与房间内的排序
       ts: now(),
-      payload: { levelId, extra: params.extra || {} },
+      payload: { levelId, extra },
     },
   })
 

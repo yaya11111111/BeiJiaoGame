@@ -15,6 +15,7 @@ import * as save from './save'
 import * as admin from './admin'
 import * as rank from './rank'
 import * as partner from './partner'
+import * as media from './media'
 import type { ApiContext } from '../shared/types'
 
 type Handler = (params: any, ctx: ApiContext) => Promise<any>
@@ -53,6 +54,16 @@ export const ACTIONS: Record<string, Handler> = {
 
   // 第 8 周新增：玩家反馈（FR-14）
   'feedback.submit': feedback.submit,
+
+  // 2026-11-27 新增：用户生成内容（昵称/头像）合规
+  // 头像：先签发临时路径，客户端上传到 quarantine/，再由服务端调微信 imgSecCheck；
+  // 审核通过后才写进 users.avatarUrl（auth.updateProfile 会再校验一次凭证）。
+  'media.prepareUpload': media.prepareUpload,
+  'media.auditImage': media.auditImage,
+  // 玩家反馈截图：不做内容审核；服务端校验格式和归属后转存到私有 feedback/ 目录，
+  // 只有 admin.feedback.list 会给管理员签发短时预览链接
+  'media.prepareFeedbackUpload': media.prepareFeedbackUpload,
+  'media.completeFeedbackUpload': media.completeFeedbackUpload,
 
   // 第 8 周新增：跨关收藏与图鉴彩蛋（FR-11 / FR-12 / FR-13）
   'library.get': library.get,
