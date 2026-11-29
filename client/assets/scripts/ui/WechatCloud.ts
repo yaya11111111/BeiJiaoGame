@@ -159,7 +159,18 @@ export async function chooseCompressedWechatImage(): Promise<{ filePath: string;
   // PNG / 部分机型 compressImage 不会改像素，直接用离屏 Canvas 重绘成 JPG。
   try {
     const converted = await resizeWithCanvas(runtime, source, targetW, targetH);
+    const convertedInfo = await callWx<{ width: number; height: number }>(runtime.getImageInfo, { src: converted });
     const convertedSize = await localFileSize(converted);
+    console.log('[WechatCloud] avatar converted', {
+      width: convertedInfo.width,
+      height: convertedInfo.height,
+      size: convertedSize,
+      targetW,
+      targetH,
+    });
+    if (convertedInfo.width > 750 || convertedInfo.height > 1334) {
+      throw new Error('图片转换后仍超过 750×1334，请换一张 JPG');
+    }
     if (convertedSize <= 0 || convertedSize <= 1024 * 1024) {
       return { filePath: converted, previewUrl: converted };
     }
@@ -198,6 +209,7 @@ async function resizeWithCanvas(runtime: WxRuntime, source: string, width: numbe
   const wxApi = runtime as unknown as {
     createOffscreenCanvas?: (options: { type: '2d'; width: number; height: number }) => any;
     createImage?: () => any;
+    canvasToTempFilePath?: (options: Record<string, unknown>) => void;
   };
   const canvas = wxApi.createOffscreenCanvas?.({ type: '2d', width, height });
   if (!canvas || typeof canvas.getContext !== 'function') {
@@ -215,11 +227,7 @@ async function resizeWithCanvas(runtime: WxRuntime, source: string, width: numbe
   ctx.fillRect(0, 0, width, height);
   ctx.drawImage(image, 0, 0, width, height);
   return new Promise<string>((resolve, reject) => {
-    if (typeof canvas.toTempFilePath !== 'function') {
-      reject(new Error('当前微信版本不支持图片转换，请换一张 JPG'));
-      return;
-    }
-    canvas.toTempFilePath({
+    const options = {
       x: 0,
       y: 0,
       width,
@@ -232,7 +240,16 @@ async function resizeWithCanvas(runtime: WxRuntime, source: string, width: numbe
         result.tempFilePath ? resolve(result.tempFilePath) : reject(new Error('图片转换失败'));
       },
       fail: () => reject(new Error('图片转换失败，请换一张 JPG')),
-    });
+    };
+    if (typeof canvas.toTempFilePath === 'function') {
+      canvas.toTempFilePath(options);
+      return;
+    }
+    if (typeof wxApi.canvasToTempFilePath === 'function') {
+      wxApi.canvasToTempFilePath({ ...options, canvas });
+      return;
+    }
+    reject(new Error('当前微信版本不支持图片转换，请换一张 JPG'));
   });
 }
 
