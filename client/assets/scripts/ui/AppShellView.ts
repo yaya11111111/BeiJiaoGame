@@ -17,6 +17,7 @@ import {
   resources,
   Sprite,
   SpriteFrame,
+  Texture2D,
   UITransform,
   Vec3,
   view,
@@ -3779,11 +3780,32 @@ export class AppShellView extends Component {
     if (this.feedbackStepLoading) return;
     this.feedbackStepLoading = true;
     for (let index = 0; index < 3; index += 1) {
-      resources.load('images/feedback_step_' + (index + 1), SpriteFrame, (error, frame) => {
+      const path = 'images/feedback_step_' + (index + 1);
+      resources.load(path, SpriteFrame, (error, frame) => {
         if (!error && frame) {
           this.feedbackStepFrames[index] = frame;
           if (this.feedbackGuideOpen) this.render();
+          return;
         }
+        resources.load(path + '/spriteFrame', SpriteFrame, (subError, subFrame) => {
+          if (!subError && subFrame) {
+            this.feedbackStepFrames[index] = subFrame;
+            if (this.feedbackGuideOpen) this.render();
+            return;
+          }
+          resources.load(path, ImageAsset, (imageError, image) => {
+            if (imageError || !image) {
+              console.warn('[AppShellView] 反馈步骤图加载失败', path, error, subError, imageError);
+              return;
+            }
+            const texture = new Texture2D();
+            texture.image = image;
+            const frame = new SpriteFrame();
+            frame.texture = texture;
+            this.feedbackStepFrames[index] = frame;
+            if (this.feedbackGuideOpen) this.render();
+          });
+        });
       });
     }
   }
