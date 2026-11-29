@@ -156,6 +156,17 @@ export async function chooseCompressedWechatImage(): Promise<{ filePath: string;
     if (!supportsResize) throw new Error('微信版本过低，请升级微信后再换头像');
   }
 
+  // PNG / 部分机型 compressImage 不会改像素，直接用离屏 Canvas 重绘成 JPG。
+  try {
+    const converted = await resizeWithCanvas(runtime, source, targetW, targetH);
+    const convertedSize = await localFileSize(converted);
+    if (convertedSize <= 0 || convertedSize <= 1024 * 1024) {
+      return { filePath: converted, previewUrl: converted };
+    }
+  } catch (error) {
+    console.warn('[WechatCloud] Canvas 缩放失败，回退 compressImage', error);
+  }
+
   let path = source;
   for (const quality of [85, 75, 65, 55]) {
     try {
