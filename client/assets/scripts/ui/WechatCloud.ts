@@ -34,9 +34,24 @@ type WxRuntime = {
   compressImage?: (options: {
     src: string;
     quality: number;
+    compressedWidth?: number;
+    compressedHeight?: number;
     success: (result: { tempFilePath: string }) => void;
     fail: (error: unknown) => void;
   }) => void;
+  SDKVersion?: string;
+  getImageInfo?: (options: {
+    src: string;
+    success: (result: { width: number; height: number }) => void;
+    fail: (error: unknown) => void;
+  }) => void;
+  getFileSystemManager?: () => {
+    getFileInfo: (options: {
+      filePath: string;
+      success: (result: { size: number }) => void;
+      fail: (error: unknown) => void;
+    }) => void;
+  };
   requirePrivacyAuthorize?: (options: {
     success: () => void;
     fail: (error: unknown) => void;
@@ -111,34 +126,73 @@ export function chooseAndUploadWechatAvatar(): Promise<{ fileID: string; preview
   return chooseAndUploadWechatImage('avatars');
 }
 
-/** 选图 + 压缩，只返回本地临时路径；上传票据由服务端下发。 */
+/** 选图 + 缩放到 imgSecCheck 允许的尺寸，并保证 ≤1MB。只返回本地临时路径。 */
 export async function chooseCompressedWechatImage(): Promise<{ filePath: string; previewUrl: string }> {
   const runtime = getWxRuntime();
   if (!runtime?.chooseMedia) throw new Error('当前微信基础库不支持选择图片');
   await requireWechatPrivacy();
-  const filePath = await new Promise<string>((resolve, reject) => {
-    runtime.chooseMedia!({
-      count: 1,
-      mediaType: ['image'],
-      sourceType: ['album', 'camera'],
-      sizeType: ['compressed'],
-      success: (result) => {
-        const selected = result.tempFiles?.[0]?.tempFilePath;
-        selected ? resolve(selected) : reject(new Error('没有选择图片'));
-      },
-      fail: (error) => reject(wechatAvatarError('选择图片', error)),
+
+  const picked = await callWx<{ tempFiles?: Array<{ tempFilePath?: string }> }>(runtime.chooseMedia, {
+    count: 1,
+    mediaType: ['image'],
+    sourceType: ['album', 'camera'],
+    sizeType: ['compressed'],
+  });
+  const source = picked.tempFiles?.[0]?.tempFilePath;
+  if (!source) throw new Error('没有选择图片');
+
+  if (!runtime.getImageInfo || !runtime.compressImage) return { filePath: source, previewUrl: source };
+  const info = await callWx<{ width: number; height: number }>(runtime.getImageInfo, { src: source });
+  if (!info.width || !info.height) throw new Error('读不到图片尺寸，请换一张');
+
+  const scale = Math.min(750 / info.width, 1334 / info.height, 1);
+  const targetW = Math.max(1, Math.floor(info.width * scale));
+  const targetH = Math.max(1, Math.floor(info.height * scale));
+
+  const [major, minor] = String(runtime.SDKVersion || '0.0.0').split('.').map((value) => parseInt(value, 10) || 0);
+  const supportsResize = major > 2 || (major === 2 && minor >= 26);
+  if (!supportsResize) throw new Error('微信版本过低，请升级微信后再换头像');
+
+  let path = source;
+  for (const quality of [85, 75, 65, 55]) {
+    try {
+      const result = await callWx<{ tempFilePath?: string }>(runtime.compressImage, {
+        src: source,
+        quality,
+        compressedWidth: targetW,
+        compressedHeight: targetH,
+      });
+      path = result.tempFilePath || source;
+    } catch (error) {
+      throw new Error('这张图片格式不支持（iOS 只能压缩 JPG），请换一张 JPG 图片');
+    }
+    const size = await localFileSize(path);
+    if (size <= 0 || size <= 1024 * 1024) return { filePath: path, previewUrl: path };
+  }
+  throw new Error('图片压到 1MB 以内会太模糊，请换一张更简单的图片');
+}
+
+function callWx<T>(fn: (options: any) => void, options: Record<string, unknown>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    fn({
+      ...options,
+      success: (result: T) => resolve(result),
+      fail: reject,
     });
   });
-  if (!runtime.compressImage) return { filePath, previewUrl: filePath };
-  const compressed = await new Promise<string>((resolve) => {
-    runtime.compressImage!({
-      src: filePath,
-      quality: 70,
-      success: (result) => resolve(result.tempFilePath || filePath),
-      fail: () => resolve(filePath),
+}
+
+async function localFileSize(filePath: string): Promise<number> {
+  try {
+    const fs = getWxRuntime()?.getFileSystemManager?.();
+    if (!fs) return 0;
+    const result = await new Promise<{ size: number }>((resolve, reject) => {
+      fs.getFileInfo({ filePath, success: resolve, fail: reject });
     });
-  });
-  return { filePath: compressed, previewUrl: compressed };
+    return result.size || 0;
+  } catch {
+    return 0;
+  }
 }
 
 /** 按服务端给的 cloudPath 直传；不要自己拼路径。 */
