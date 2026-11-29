@@ -188,8 +188,67 @@ export function wechatAvatarError(stage: string, error: unknown): Error {
   return new Error(`${stage}失败：${details}`);
 }
 
+const avatarUrlCache = new Map<string, { url: string; at: number }>();
+const AVATAR_URL_TTL_MS = 10 * 60 * 1000;
+const AVATAR_URL_CACHE_MAX = 120;
+
+function readAvatarUrlCache(fileID: string): string {
+  const hit = avatarUrlCache.get(fileID);
+  if (!hit) return '';
+  if (Date.now() - hit.at > AVATAR_URL_TTL_MS) {
+    avatarUrlCache.delete(fileID);
+    return '';
+  }
+  return hit.url;
+}
+
+function writeAvatarUrlCache(fileID: string, url: string): void {
+  if (!url) return;
+  if (avatarUrlCache.size >= AVATAR_URL_CACHE_MAX) {
+    const oldest = avatarUrlCache.keys().next().value;
+    if (oldest) avatarUrlCache.delete(oldest);
+  }
+  avatarUrlCache.set(fileID, { url, at: Date.now() });
+}
+
+/** 批量换临时链接；失败静默降级，头像永远不阻塞页面。 */
+export async function resolveAvatarUrls(fileIDs: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const missing: string[] = [];
+  for (const fileID of fileIDs) {
+    if (!fileID || !fileID.startsWith('cloud://')) continue;
+    const cached = readAvatarUrlCache(fileID);
+    if (cached) out[fileID] = cached;
+    else if (missing.indexOf(fileID) < 0) missing.push(fileID);
+  }
+  if (missing.length === 0) return out;
+  const cloud = getWxRuntime()?.cloud;
+  if (!cloud?.getTempFileURL) return out;
+  const batch = missing.slice(0, 50);
+  try {
+    const result = await new Promise<{ fileList?: Array<{ fileID?: string; tempFileURL?: string }> }>((resolve, reject) => {
+      cloud.getTempFileURL!({
+        fileList: batch,
+        success: resolve,
+        fail: reject,
+      });
+    });
+    for (const item of result?.fileList || []) {
+      if (item?.fileID && item?.tempFileURL) {
+        writeAvatarUrlCache(item.fileID, item.tempFileURL);
+        out[item.fileID] = item.tempFileURL;
+      }
+    }
+  } catch (error) {
+    console.warn('[WechatCloud] 头像临时链接获取失败', error);
+  }
+  return out;
+}
+
 export function resolveWechatImageUrl(fileID: string): Promise<string> {
   if (!fileID.startsWith('cloud://')) return Promise.resolve(fileID);
+  const cached = readAvatarUrlCache(fileID);
+  if (cached) return Promise.resolve(cached);
   const cloud = getWxRuntime()?.cloud;
   if (!cloud?.getTempFileURL) return Promise.reject(new Error('当前云环境无法读取头像'));
   return new Promise((resolve, reject) => {
@@ -197,7 +256,12 @@ export function resolveWechatImageUrl(fileID: string): Promise<string> {
       fileList: [fileID],
       success: (result) => {
         const item = result.fileList?.[0];
-        item?.tempFileURL ? resolve(item.tempFileURL) : reject(new Error('头像临时地址获取失败'));
+        if (item?.tempFileURL) {
+          writeAvatarUrlCache(fileID, item.tempFileURL);
+          resolve(item.tempFileURL);
+        } else {
+          reject(new Error('头像临时地址获取失败'));
+        }
       },
       fail: reject,
     });
