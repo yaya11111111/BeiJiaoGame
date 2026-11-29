@@ -45,10 +45,10 @@
         "offsetY": 0,
         "trimX": 0,
         "trimY": 0,
-        "width": 1040,
-        "height": 600,
-        "rawWidth": 1040,
-        "rawHeight": 600,
+        "width": 1179,
+        "height": 2556,
+        "rawWidth": 1179,
+        "rawHeight": 2556,
         "borderTop": 0,
         "borderBottom": 0,
         "borderLeft": 0,
@@ -60,17 +60,17 @@
         "meshType": 0,
         "vertices": {
           "rawPosition": [
-            -520,
-            -300,
+            -589.5,
+            -1278,
             0,
-            520,
-            -300,
+            589.5,
+            -1278,
             0,
-            -520,
-            300,
+            -589.5,
+            1278,
             0,
-            520,
-            300,
+            589.5,
+            1278,
             0
           ],
           "indexes": [
@@ -83,12 +83,12 @@
           ],
           "uv": [
             0,
-            600,
-            1040,
-            600,
+            2556,
+            1179,
+            2556,
             0,
             0,
-            1040,
+            1179,
             0
           ],
           "nuv": [
@@ -102,18 +102,18 @@
             1
           ],
           "minPos": [
-            -520,
-            -300,
+            -589.5,
+            -1278,
             0
           ],
           "maxPos": [
-            520,
-            300,
+            589.5,
+            1278,
             0
           ]
         },
         "isUuid": true,
-        "imageUuidOrDatabaseUri": "a786f7a6-bd0d-4476-b2f3-6983e2a89fe9@6c48a",
+        "imageUuidOrDatabaseUri": "8ec97bbd-e054-4947-8896-9b1d0bfd0331@6c48a",
         "atlasUuid": "",
         "trimType": "none"
       },
@@ -129,6 +129,6 @@
     "type": "sprite-frame",
     "fixAlphaTransparencyArtifacts": false,
     "hasAlpha": false,
-    "redirect": "a786f7a6-bd0d-4476-b2f3-6983e2a89fe9@6c48a"
+    "redirect": "8ec97bbd-e054-4947-8896-9b1d0bfd0331@6c48a"
   }
 }
