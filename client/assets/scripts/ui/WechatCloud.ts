@@ -27,7 +27,14 @@ type WxRuntime = {
     count: number;
     mediaType: ['image'];
     sourceType: Array<'album' | 'camera'>;
+    sizeType?: Array<'original' | 'compressed'>;
     success: (result: { tempFiles?: Array<{ tempFilePath?: string }> }) => void;
+    fail: (error: unknown) => void;
+  }) => void;
+  compressImage?: (options: {
+    src: string;
+    quality: number;
+    success: (result: { tempFilePath: string }) => void;
     fail: (error: unknown) => void;
   }) => void;
 };
@@ -86,6 +93,49 @@ export function requestWechatProfile(): Promise<{ nickname: string; avatarUrl?: 
 
 export function chooseAndUploadWechatAvatar(): Promise<{ fileID: string; previewUrl: string }> {
   return chooseAndUploadWechatImage('avatars');
+}
+
+/** 选图 + 压缩，只返回本地临时路径；上传票据由服务端下发。 */
+export async function chooseCompressedWechatImage(): Promise<{ filePath: string; previewUrl: string }> {
+  const runtime = getWxRuntime();
+  if (!runtime?.chooseMedia) throw new Error('当前微信基础库不支持选择图片');
+  const filePath = await new Promise<string>((resolve, reject) => {
+    runtime.chooseMedia!({
+      count: 1,
+      mediaType: ['image'],
+      sourceType: ['album', 'camera'],
+      sizeType: ['compressed'],
+      success: (result) => {
+        const selected = result.tempFiles?.[0]?.tempFilePath;
+        selected ? resolve(selected) : reject(new Error('没有选择图片'));
+      },
+      fail: (error) => reject(wechatAvatarError('选择图片', error)),
+    });
+  });
+  if (!runtime.compressImage) return { filePath, previewUrl: filePath };
+  const compressed = await new Promise<string>((resolve) => {
+    runtime.compressImage!({
+      src: filePath,
+      quality: 70,
+      success: (result) => resolve(result.tempFilePath || filePath),
+      fail: () => resolve(filePath),
+    });
+  });
+  return { filePath: compressed, previewUrl: compressed };
+}
+
+/** 按服务端给的 cloudPath 直传；不要自己拼路径。 */
+export function uploadWechatCloudFile(cloudPath: string, filePath: string): Promise<string> {
+  const cloud = getWxRuntime()?.cloud;
+  if (!cloud?.uploadFile) return Promise.reject(new Error('当前云环境不支持图片上传'));
+  return new Promise((resolve, reject) => {
+    cloud.uploadFile!({
+      cloudPath,
+      filePath,
+      success: (result) => result.fileID ? resolve(result.fileID) : reject(new Error('云存储上传未返回 fileID')),
+      fail: (error) => reject(wechatAvatarError('云存储上传', error)),
+    });
+  });
 }
 
 /**
