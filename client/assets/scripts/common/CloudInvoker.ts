@@ -45,12 +45,16 @@ export function isCloudAvailable(): boolean {
  * 所以下面给原 promise 挂了个空 catch，免得它后来 reject 变成"未处理的拒绝"。
  */
 const CALL_TIMEOUT_MS = 10000;
+const LONG_CALL_TIMEOUT_MS = 25000;
+/** 内容安全审核 / 昵称查重会多一次微信 OpenAPI 或数据库查询，给更长的等待。 */
+const LONG_ACTIONS = ['auth.updateProfile', 'media.auditImage'];
 
 function callWithTimeout<T>(work: Promise<T>, action: string): Promise<T> {
+  const timeoutMs = LONG_ACTIONS.indexOf(action) >= 0 ? LONG_CALL_TIMEOUT_MS : CALL_TIMEOUT_MS;
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(`云函数 ${action} 超过 ${CALL_TIMEOUT_MS / 1000} 秒没返回`));
-    }, CALL_TIMEOUT_MS);
+      reject(new Error(`云函数 ${action} 超过 ${timeoutMs / 1000} 秒没返回`));
+    }, timeoutMs);
     work.then(
       (value) => {
         clearTimeout(timer);
