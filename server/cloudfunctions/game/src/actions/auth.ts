@@ -16,13 +16,53 @@ function randomNickname(): string {
   return `交大同学${n}`
 }
 
+/**
+ * 昵称查重（2026-11-29 新增，v3.13）。
+ *
+ * 昵称是唯一对外的身份标识（排行榜、房间、搭档档案都只显示它），重名会让玩家
+ * 没法分辨谁是谁。以前 `auth.updateProfile` 完全不查，两个人都能叫「交大同学1234」。
+ *
+ * 实现上：**昵称没变直接放行**（改头像场景 + 历史重名用户自救），
+ * 变了才查库；查库取前 20 条比对 openid，而不是 `limit(1)` —— 只取一条时，
+ * 如果命中的正好是自己，就会漏掉另一个同名的玩家。
+ *
+ * 已知局限：应用层查重挡不住「两个人同时抢同一个昵称」的极小概率并发。
+ * 要彻底堵死得给 `users.nickname` 建唯一索引，但历史数据里已经有重名时索引建不上，
+ * 所以这一版先只做应用层拦截，索引的事写在 API.md §6 里作为上线前待办。
+ */
+async function assertNicknameAvailable(nickname: string, openid: string): Promise<void> {
+  const me: UserDoc | null = await getDoc(C.users, openid)
+  // 昵称没变就直接放行，两个目的：
+  // ① 客户端改头像时会把当前昵称一起传上来，这条路径不该多花一次查重；
+  // ② 历史数据里可能已经存在重名（v3.13 之前没有任何限制）。若严格查重，
+  //    这两个玩家连"只换头像"都会被 3005 挡住 —— 自己撞自己，谁也改不了资料。
+  if (me && me.nickname === nickname) return
+
+  const res = await db.collection(C.users).where({ nickname }).limit(20).get()
+  const rows: UserDoc[] = (res && res.data) || []
+  const takenByOther = rows.some((row) => row.openid !== openid && row._id !== openid)
+  if (takenByOther) throw new ApiError(ERROR.NICKNAME_TAKEN)
+}
+
+/** 建档用的随机昵称也要避开重名（撞了就重摇，最多 5 次） */
+async function uniqueRandomNickname(): Promise<string> {
+  for (let i = 0; i < 5; i += 1) {
+    const candidate = randomNickname()
+    const res = await db.collection(C.users).where({ nickname: candidate }).limit(1).get()
+    const rows: UserDoc[] = (res && res.data) || []
+    if (rows.length === 0) return candidate
+  }
+  // 极端情况（随机段被占满）：拼一个时间尾巴，仍然是 1-16 字符
+  return `${randomNickname()}${Date.now() % 97}`
+}
+
 /** 旧版本昵称没有审核标记时补做微信审核；违规昵称替换为系统安全昵称。 */
 async function approvedNickname(user: UserDoc, openid: string): Promise<string> {
   if (user.nicknameAuditVersion === 1 && user.nicknameAuditedAt) return user.nickname
 
   const nickname = typeof user.nickname === 'string' && user.nickname.trim()
     ? user.nickname.trim().normalize('NFC')
-    : randomNickname()
+    : await uniqueRandomNickname()
 
   try {
     await assertTextSafe(nickname, openid, 1)
@@ -32,7 +72,7 @@ async function approvedNickname(user: UserDoc, openid: string): Promise<string> 
     return nickname
   } catch (error) {
     if (error instanceof ApiError && error.code === ERROR.CONTENT_REJECTED.code) {
-      const fallback = randomNickname()
+      const fallback = await uniqueRandomNickname()
       await db.collection(C.users).doc(openid).update({
         data: { nickname: fallback, nicknameAuditVersion: 1, nicknameAuditedAt: now() },
       })
@@ -70,11 +110,11 @@ export async function login(_params: any, ctx: ApiContext) {
   let user: UserDoc | null = await getDoc(C.users, openid)
 
   if (!user) {
-    // 新用户：建档
+    // 新用户：建档（随机昵称也要避重名，v3.13）
     user = {
       _id: openid,
       openid,
-      nickname: randomNickname(),
+      nickname: await uniqueRandomNickname(),
       nicknameAuditVersion: 1,
       nicknameAuditedAt: ts,
       currentLevelId: 'GUIDE', // 所有人从新手引导开始
@@ -128,7 +168,11 @@ export async function profile(_params: any, ctx: ApiContext) {
 }
 
 /**
- * auth.updateProfile —— 改昵称
+ * auth.updateProfile —— 改昵称 / 换头像
+ *
+ * 校验顺序（v3.13）：长度 → 内容安全 → **昵称查重** → 头像审核凭证。
+ * 查重放在审核之后：违规词不应该因为「已经有人用过」而拿到 3005，
+ * 那样等于把「这个词在库里存在」这件事透给了客户端。
  */
 export async function updateProfile(params: any, ctx: ApiContext) {
   const openid = ctx.openid
@@ -141,6 +185,9 @@ export async function updateProfile(params: any, ctx: ApiContext) {
 
   // 昵称属于用户可编辑文本，必须在写入数据库前通过微信官方审核。
   await assertTextSafe(nickname, openid, 1)
+
+  // v3.13：昵称唯一。昵称是排行榜/房间/搭档档案上唯一的身份标识，重名就没法分辨。
+  await assertNicknameAvailable(nickname, openid)
 
   const avatarUrl = typeof params.avatarUrl === 'string' ? params.avatarUrl.trim() : undefined
   if (avatarUrl) {

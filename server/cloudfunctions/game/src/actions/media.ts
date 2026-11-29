@@ -8,7 +8,7 @@
  * 当前小游戏只开放图片上传，不开放用户视频上传。
  */
 
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { C, cloud, db, getDoc, now } from '../shared/db'
 import { ApiError, ERROR, requireString } from '../shared/errors'
 import { approvedMediaDocId } from '../shared/contentSecurity'
@@ -208,7 +208,13 @@ export async function auditImage(params: any, ctx: ApiContext) {
       throw new Error(`imgSecCheck returned ${auditCode === null ? 'an unknown result' : auditCode}`)
     }
 
-    const approvedPath = `avatars/${ctx.openid}/${ticketId}.${image.extension}`
+    // v3.13：目录名用 openid 的哈希，**不要写成 avatars/<openid>/**。
+    // 这个 fileID 会下发给同房间的另一个玩家、以及排行榜上的所有人，而契约里明确
+    // 「不返回他人 openid」—— 路径里带 openid 等于换个字段把它泄出去。
+    // 哈希不影响任何逻辑：审核凭证按 fileID 的 sha256 存（见 approvedMediaDocId），
+    // 不依赖路径里的 openid。
+    const ownerTag = createHash('sha256').update(ctx.openid).digest('hex').slice(0, 16)
+    const approvedPath = `avatars/${ownerTag}/${ticketId}.${image.extension}`
     const uploaded = await cloud.uploadFile({ cloudPath: approvedPath, fileContent: buffer })
     approvedFileID = uploaded && uploaded.fileID
     if (!approvedFileID) throw new Error('approved avatar upload did not return fileID')

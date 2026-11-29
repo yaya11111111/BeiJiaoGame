@@ -32,11 +32,21 @@ function partnerIdFor(pairKey: string): string {
   return 'p_' + createHash('sha256').update(pairKey).digest('hex').slice(0, 10)
 }
 
-/** 把一条档案按「调用者视角」翻译成接口形状：对方是另一个人 */
-function toEntry(doc: PartnerDoc, myOpenid: string) {
+/**
+ * 把一条档案按「调用者视角」翻译成接口形状：对方是另一个人。
+ *
+ * `liveProfiles` 是 v3.13 新增的实时资料（一次 `loadProfiles` 批量查 users 得到）。
+ * 库里 `doc.profiles` 那份是**双人通关那一刻的快照**，玩家后来改了昵称/头像它不会变；
+ * 所以优先用实时值，查不到（用户被删档等极端情况）才回退快照。
+ */
+function toEntry(doc: PartnerDoc, myOpenid: string, liveProfiles?: Record<string, { nickname: string; avatarUrl?: string }>) {
   const openids = Array.isArray(doc.openids) ? doc.openids : []
   const other = openids.filter((id) => id !== myOpenid)[0] || ''
-  const profile = (doc.profiles && doc.profiles[other]) || { nickname: '', avatarUrl: '' }
+  const snapshot = (doc.profiles && doc.profiles[other]) || { nickname: '', avatarUrl: '' }
+  const live = liveProfiles && liveProfiles[other]
+  const profile = live
+    ? { nickname: live.nickname || '', avatarUrl: typeof live.avatarUrl === 'string' ? live.avatarUrl : '' }
+    : snapshot
 
   const bestRecords = Object.keys(doc.bestRecords || {}).map((levelId) => {
     const record = (doc.bestRecords || {})[levelId] || ({} as any)
@@ -82,9 +92,29 @@ export async function list(params: any, ctx: ApiContext) {
   ])
 
   const docs: PartnerDoc[] = (res && res.data) || []
+
+  // v3.13：昵称/头像改成实时读 users。
+  // 以前直接吐库里的 `profiles` 快照，玩家改完昵称、换完头像，搭档档案还是旧的，
+  // 只有「再一起通关一局」才会刷新。搭档最多 limit 个（≤50），一次 `_.in` 批量查即可，
+  // 不会退化成按行 getDoc。
+  const others = Array.from(new Set(
+    docs
+      .map((doc) => (Array.isArray(doc.openids) ? doc.openids.filter((id) => id !== ctx.openid)[0] : ''))
+      .filter((id) => typeof id === 'string' && id !== ''),
+  )) as string[]
+  let liveProfiles: Record<string, { nickname: string; avatarUrl?: string }> = {}
+  if (others.length > 0) {
+    try {
+      liveProfiles = await loadProfiles(others)
+    } catch (error) {
+      // 查档失败不该让整个搭档页 500：回退到库里的快照（信息旧但可用）
+      console.warn('[partner] 实时资料查询失败，回退快照：', error)
+    }
+  }
+
   return {
     total: (countRes && countRes.total) || 0,
-    list: docs.map((doc) => toEntry(doc, ctx.openid)),
+    list: docs.map((doc) => toEntry(doc, ctx.openid, liveProfiles)),
   }
 }
 
