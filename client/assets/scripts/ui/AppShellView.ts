@@ -4848,6 +4848,8 @@ export class AppShellView extends Component {
       this.render();
       return;
     }
+
+    let auditedFileID = '';
     try {
       this.profileNoticeText = '正在选择并压缩图片...';
       this.render();
@@ -4862,26 +4864,45 @@ export class AppShellView extends Component {
         ticketId: ticket.ticketId,
         fileID: uploadedFileId,
       });
-      const result = await this.cloudApi.updateProfile(this.state.profile.nickname, audited.fileID);
-      this.profileAvatarSource = await resolveWechatImageUrl(audited.fileID).catch(() => picked.previewUrl);
+      auditedFileID = audited.fileID;
+      this.profileAvatarSource = picked.previewUrl;
+    } catch (error) {
+      if (error instanceof CloudError && error.code === 3002) {
+        this.profileNoticeText = '这张图片未通过安全审核，请换一张。';
+      } else if (error instanceof CloudError && error.code === 3003) {
+        this.profileNoticeText = '这张图片格式不支持或太大（需 1MB 以内），请换一张。';
+      } else if (error instanceof CloudError && error.code === 3004) {
+        this.profileNoticeText = '图片审核失效了，请重新选一次。';
+      } else if (error instanceof CloudError && error.code === 5001) {
+        this.profileNoticeText = '审核服务开小差了，稍后再试。';
+      } else {
+        this.profileNoticeText = error instanceof Error ? error.message : '头像处理失败，请重试。';
+      }
+      console.warn('[AppShellView] 头像上传失败', error);
+      this.render();
+      return;
+    }
+
+    try {
+      const result = await this.cloudApi.updateProfile(this.state.profile.nickname, auditedFileID);
+      this.profileAvatarSource = await resolveWechatImageUrl(auditedFileID).catch(() => this.profileAvatarSource);
       this.profileAvatarSpriteFrame = null;
       this.profileAvatarLoadStarted = false;
       this.profileNoticeText = '头像已通过审核并保存。';
       this.setState({
         ...this.state,
-        profile: { ...this.state.profile, avatarUrl: result.avatarUrl || audited.fileID },
+        profile: { ...this.state.profile, avatarUrl: result.avatarUrl || auditedFileID },
       });
     } catch (error) {
-      if (error instanceof CloudError && error.code === 3003) {
-        this.profileNoticeText = '图片超过 1MB 或尺寸过大，请换一张更小的图片。';
-      } else if (error instanceof CloudError && error.code === 3004) {
-        this.profileNoticeText = '图片未通过审核，请更换后重试。';
-      } else if (error instanceof CloudError && error.code === 3002) {
-        this.profileNoticeText = '昵称未通过内容审核，请先修改昵称。';
+      if (error instanceof CloudError && error.code === 3002) {
+        this.profileNoticeText = '头像已通过审核，但当前昵称未通过审核，请先改昵称再保存。';
+      } else if (error instanceof CloudError && error.code === 3005) {
+        this.profileNoticeText = '这个昵称已经被别人用了，换一个再保存。';
+      } else if (error instanceof CloudError && error.code === 5001) {
+        this.profileNoticeText = '审核服务开小差了，稍后再试。';
       } else {
-        this.profileNoticeText = error instanceof Error ? error.message : wechatAvatarError('头像处理', error).message;
+        this.profileNoticeText = this.cloudErrorText(error, '保存头像失败，请稍后重试。');
       }
-      console.warn('[AppShellView] 头像上传失败', error);
       this.render();
     }
   }
