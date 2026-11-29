@@ -78,6 +78,7 @@ export interface PlayerProfile {
 
 export interface RoomPlayerState {
   nickname: string;
+  avatarUrl?: string;
   viewId: 'A' | 'B';
   online: boolean;
 }
@@ -534,7 +535,10 @@ export function roomPresentationChanged(previous: RoomState | null, next: RoomSt
   if (previous.playableLevelIds.some((id, index) => id !== next.playableLevelIds[index])) return true;
   return previous.players.some((player, index) => {
     const other = next.players[index];
-    return player.nickname !== other.nickname || player.viewId !== other.viewId || player.online !== other.online;
+    return player.nickname !== other.nickname
+      || (player.avatarUrl || '') !== (other.avatarUrl || '')
+      || player.viewId !== other.viewId
+      || player.online !== other.online;
   });
 }
 

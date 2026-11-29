@@ -172,6 +172,8 @@ export interface AdminFeedbackListResult {
 
 export interface RoomPlayerSnapshot {
   nickname: string;
+  /** 服务端审核后的云文件 ID；空串表示回退首字母 */
+  avatarUrl?: string;
   viewId: 'A' | 'B';
   online: boolean;
 }

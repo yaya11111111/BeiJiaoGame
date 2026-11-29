@@ -121,6 +121,7 @@ import {
   chooseCompressedWechatImage,
   uploadWechatCloudFile,
   initWechatCloud,
+  resolveAvatarUrls,
   resolveWechatImageUrl,
   previewWechatImage,
   wechatAvatarError,
@@ -252,6 +253,8 @@ export class AppShellView extends Component {
   private profileNameDraft = '';
   private profileAvatarSpriteFrame: SpriteFrame | null = null;
   private profileAvatarSource = '';
+  private avatarFrames = new Map<string, SpriteFrame>();
+  private avatarLoading = new Set<string>();
   private profileAvatarLoadStarted = false;
   private lastVisibleWidth = 0;
   private lastVisibleHeight = 0;
@@ -753,13 +756,9 @@ export class AppShellView extends Component {
       this.text('等待好友加入...', x + width / 2, y + 25, 14, C.muted, width - 24, 'CENTER');
       return;
     }
-    this.roundRect(this.root!, width, height, x, y, new Color(246, 248, 250, 255), new Color(224, 228, 233, 255), 12);
-    if (isSelf) {
-      this.drawProfileAvatar(x + 52, y + height / 2, 28, player.nickname, this.state.profile?.avatarUrl);
-    } else {
-      this.circle(x + 52, y + height / 2, 28, player.online ? C.mint : C.locked, C.line);
-      this.text((player.nickname || '友').slice(0, 1), x + 52, y + height / 2, 20, C.ink, 60, 'CENTER', true);
-    }
+    this.roundRect(this.root!, width, height, x, y, new Color(255, 252, 246, 245), C.lineSoft, 12);
+    const avatarUrl = player.avatarUrl || (isSelf ? this.state.profile?.avatarUrl : '');
+    this.drawAvatarCircle(x + 52, y + height / 2, 28, player.nickname, avatarUrl, player.online ? C.mint : C.locked);
     this.text(player.nickname, x + 96, y + 52, 17, C.ink, width - 108, 'LEFT', true);
     this.text(player.viewId === 'A' ? '房主' : isSelf ? '我' : player.online ? '已加入' : '离线', x + 96, y + 25, 13, player.online ? C.green : C.muted, width - 108, 'LEFT', true);
   }
@@ -863,6 +862,7 @@ export class AppShellView extends Component {
     this.cloudSaveAvailable = withSave.hasSave === true;
     this.cloudSaveComplete = withSave.saveComplete === true;
     const room = roomSnapshotToState(snapshot, this.state.profile?.nickname || '我');
+    this.prefetchAvatars(room.players.map((player) => player.avatarUrl));
     if (room.startedAt > 0 && room.startedAt !== this.handledRoomStartedAt) {
       this.roomStartLocalAt = Date.now() + Math.max(0, room.startedAt - room.serverNow);
     }
@@ -3331,6 +3331,12 @@ export class AppShellView extends Component {
       this.rankingEntries = board.list;
       this.rankingMine = board.mine;
       this.rankingTotal = board.total;
+      const avatarIds: Array<string | undefined> = [];
+      for (const entry of board.list) {
+        avatarIds.push(entry.avatarUrl);
+        for (const player of entry.players) avatarIds.push(player.avatarUrl);
+      }
+      this.prefetchAvatars(avatarIds);
     } catch (error) {
       const board = demoRanking(levelId, mode);
       this.rankingEntries = board.list;
@@ -3352,6 +3358,7 @@ export class AppShellView extends Component {
       const data = await this.cloudApi.call<unknown>('partner.list', { limit: 20 });
       const partners = normalizePartners(data);
       this.partnerEntries = partners;
+      this.prefetchAvatars(partners.map((partner) => partner.avatarUrl));
     } catch (error) {
       this.partnerEntries = demoPartners();
       this.rankingNotice = '搭档档案接口调用失败，当前为示例数据';
@@ -3453,8 +3460,7 @@ export class AppShellView extends Component {
         this.circle(430, y, 15, medalColor, C.line);
         this.text(rankLabel(entry.rank), 430, y, 14, C.ink, 30, 'CENTER', true);
         const firstPlayer = entry.players[0];
-        this.circle(486, y, 14, new Color(232, 238, 230, 255), C.line);
-        this.text(((firstPlayer?.nickname || entry.nickname || '友')).slice(0, 1), 486, y, 13, C.ink, 28, 'CENTER', true);
+        this.drawAvatarCircle(486, y, 14, firstPlayer?.nickname || entry.nickname || '友', firstPlayer?.avatarUrl || entry.avatarUrl, new Color(232, 238, 230, 255));
         const names = entry.players.length > 0 ? entry.players.map((player) => player.nickname) : [entry.nickname];
         const isMe = entry.players.some((player) => player.isMe) || entry.isMe;
         this.text(names.join(' / ') + (isMe ? '（我）' : ''), 512, y, 18, isMe ? C.blueDeep : C.ink, 470, 'LEFT', true);
@@ -3621,8 +3627,7 @@ export class AppShellView extends Component {
     this.partnerEntries.slice(this.partnerPage * 4, this.partnerPage * 4 + 4).forEach((partner, index) => {
       const y = 466 - index * 78;
       this.roundRect(this.root!, 1084, 66, 96, y - 33, new Color(252, 252, 249, 255), new Color(232, 232, 226, 255), 12);
-      this.circle(134, y + 6, 24, C.mint, C.line);
-      this.text(partner.nickname.slice(0, 1) || '友', 134, y + 6, 20, C.ink, 48, 'CENTER', true);
+      this.drawAvatarCircle(134, y + 6, 24, partner.nickname, partner.avatarUrl, C.mint);
       this.text(partner.nickname, 176, y + 14, 20, C.ink, 230, 'LEFT', true);
       this.text(partnerSummary(partner), 176, y - 14, 15, C.muted, 620, 'LEFT');
       const best = partnerBestTime(partner);
@@ -4679,6 +4684,9 @@ export class AppShellView extends Component {
       if (error.code === 2002) return '房间已满，请换一个房间。';
       if (error.code === 2003 || error.code === 2004) return '房间已关闭，请返回重新开始。';
       if (error.code === 2005) return '只有房主可以执行此操作。';
+    if (error.code === 3002) return '内容未通过审核，换一个试试。';
+    if (error.code === 3005) return '这个昵称已经被别人用了，换一个吧。';
+    if (error.code === 5001) return '审核服务开小差了，稍后再试。';
       if (error.code === 1001) return '微信身份失效，请重新进入小游戏。';
       return error.message.replace(/^\[云函数 \d+\] /, '');
     }
@@ -4814,6 +4822,11 @@ export class AppShellView extends Component {
       }
       if (error instanceof CloudError && error.code === 5001) {
         this.profileNoticeText = '审核服务开小差了，稍后再试。';
+        this.render();
+        return;
+      }
+      if (error instanceof CloudError && error.code === 3005) {
+        this.profileNoticeText = '这个昵称已经被别人用了，换一个吧。';
         this.render();
         return;
       }
@@ -5048,6 +5061,47 @@ export class AppShellView extends Component {
     this.text(entry.unlocked ? '✓' : '?', x + 46, y + 56, 26, C.white, 56, 'CENTER', true);
     this.text(entry.unlocked ? entry.title : '未解锁', x + 88, y + 72, 16, entry.unlocked ? C.ink : C.locked, 145, 'LEFT', true);
     this.text(entry.unlocked ? (entry.description || '') : '', x + 88, y + 42, 10, C.muted, 145, 'LEFT');
+  }
+
+  private prefetchAvatars(fileIDs: Array<string | undefined>): void {
+    const ids = Array.from(new Set(fileIDs.filter((id): id is string => !!id && id.startsWith('cloud://') && !this.avatarFrames.has(id) && !this.avatarLoading.has(id))));
+    if (ids.length === 0) return;
+    for (const id of ids) this.avatarLoading.add(id);
+    void resolveAvatarUrls(ids).then((urls) => {
+      for (const id of ids) {
+        const url = urls[id];
+        if (!url) {
+          this.avatarLoading.delete(id);
+          continue;
+        }
+        assetManager.loadRemote<ImageAsset>(url, (error, image) => {
+          this.avatarLoading.delete(id);
+          if (error || !image) return;
+          this.avatarFrames.set(id, SpriteFrame.createWithImage(image));
+          if (this.state.page === 'room' || this.state.page === 'ranking' || this.state.page === 'partners' || this.state.page === 'settings') this.render();
+        });
+      }
+    });
+  }
+
+  private drawAvatarCircle(x: number, y: number, radius: number, nickname: string, avatarUrl: string | undefined, fill: Color): void {
+    this.circle(x, y, radius + 2, C.paper, C.line);
+    const frame = avatarUrl ? this.avatarFrames.get(avatarUrl) : undefined;
+    if (frame) {
+      const holder = this.makeNode('avatar-mask', this.root!, radius * 2, radius * 2, x - radius, y - radius);
+      const mask = holder.addComponent(Mask);
+      mask.type = Mask.Type.GRAPHICS_ELLIPSE;
+      mask.segments = 48;
+      const imageNode = this.makeNode('avatar-image', holder, radius * 2, radius * 2, 0, 0);
+      const sprite = imageNode.addComponent(Sprite);
+      sprite.spriteFrame = frame;
+      sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      imageNode.getComponent(UITransform)!.setContentSize(radius * 2, radius * 2);
+      return;
+    }
+    this.circle(x, y, radius, fill, C.line);
+    this.text((nickname || '友').slice(0, 1), x, y, Math.round(radius * 0.7), C.ink, radius * 2, 'CENTER', true);
+    if (avatarUrl) this.prefetchAvatars([avatarUrl]);
   }
 
   private drawProfileAvatar(x: number, y: number, radius: number, nickname: string, avatarUrl?: string): void {
