@@ -149,9 +149,12 @@ export async function chooseCompressedWechatImage(): Promise<{ filePath: string;
   const targetW = Math.max(1, Math.floor(info.width * scale));
   const targetH = Math.max(1, Math.floor(info.height * scale));
 
-  const [major, minor] = String(runtime.SDKVersion || '0.0.0').split('.').map((value) => parseInt(value, 10) || 0);
-  const supportsResize = major > 2 || (major === 2 && minor >= 26);
-  if (!supportsResize) throw new Error('微信版本过低，请升级微信后再换头像');
+  const sdkVersion = runtime.SDKVersion;
+  if (sdkVersion) {
+    const [major, minor] = String(sdkVersion).split('.').map((value) => parseInt(value, 10) || 0);
+    const supportsResize = major > 2 || (major === 2 && minor >= 26);
+    if (!supportsResize) throw new Error('微信版本过低，请升级微信后再换头像');
+  }
 
   let path = source;
   for (const quality of [85, 75, 65, 55]) {
@@ -167,9 +170,59 @@ export async function chooseCompressedWechatImage(): Promise<{ filePath: string;
       throw new Error('这张图片格式不支持（iOS 只能压缩 JPG），请换一张 JPG 图片');
     }
     const size = await localFileSize(path);
-    if (size <= 0 || size <= 1024 * 1024) return { filePath: path, previewUrl: path };
+    if (size <= 0 || size <= 1024 * 1024) {
+      const finalInfo = await callWx<{ width: number; height: number }>(runtime.getImageInfo, { src: path }).catch(() => null);
+      if (!finalInfo || (finalInfo.width <= 750 && finalInfo.height <= 1334)) {
+        return { filePath: path, previewUrl: path };
+      }
+      // 某些机型（尤其 iOS 的 PNG）compressImage 只压质量、不改像素，走 canvas 强制缩放。
+      path = await resizeWithCanvas(runtime, source, targetW, targetH);
+      return { filePath: path, previewUrl: path };
+    }
   }
   throw new Error('图片压到 1MB 以内会太模糊，请换一张更简单的图片');
+}
+
+async function resizeWithCanvas(runtime: WxRuntime, source: string, width: number, height: number): Promise<string> {
+  const wxApi = runtime as unknown as {
+    createOffscreenCanvas?: (options: { type: '2d'; width: number; height: number }) => any;
+    createImage?: () => any;
+  };
+  const canvas = wxApi.createOffscreenCanvas?.({ type: '2d', width, height });
+  if (!canvas || typeof canvas.getContext !== 'function') {
+    throw new Error('这张图片宽度超过 750 像素，请在相册里裁剪或换一张 JPG');
+  }
+  const image = wxApi.createImage ? wxApi.createImage() : canvas.createImage?.();
+  if (!image) throw new Error('当前微信版本不支持图片转换，请换一张 JPG');
+  await new Promise<void>((resolve, reject) => {
+    image.onload = () => resolve();
+    image.onerror = () => reject(new Error('图片解码失败，请换一张'));
+    image.src = source;
+  });
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  ctx.drawImage(image, 0, 0, width, height);
+  return new Promise<string>((resolve, reject) => {
+    if (typeof canvas.toTempFilePath !== 'function') {
+      reject(new Error('当前微信版本不支持图片转换，请换一张 JPG'));
+      return;
+    }
+    canvas.toTempFilePath({
+      x: 0,
+      y: 0,
+      width,
+      height,
+      destWidth: width,
+      destHeight: height,
+      fileType: 'jpg',
+      quality: 0.9,
+      success: (result: { tempFilePath?: string }) => {
+        result.tempFilePath ? resolve(result.tempFilePath) : reject(new Error('图片转换失败'));
+      },
+      fail: () => reject(new Error('图片转换失败，请换一张 JPG')),
+    });
+  });
 }
 
 function callWx<T>(fn: (options: any) => void, options: Record<string, unknown>): Promise<T> {
