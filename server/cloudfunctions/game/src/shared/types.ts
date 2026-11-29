@@ -92,6 +92,15 @@ export interface UserDoc {
   _id: string
   openid: string
   nickname: string
+  /**
+   * 昵称审核标记（2026-11-27 新增）。
+   *
+   * `nicknameAuditVersion === 1` 表示这条昵称已经通过当前版本的微信
+   * `msgSecCheck`。老数据没有这两个字段，`auth.login` / `auth.profile`
+   * 会补审一次再写回；不补标记的话，改审核口径时无法区分「审过的」和「没审过的」。
+   */
+  nicknameAuditVersion?: number
+  nicknameAuditedAt?: number
   avatarUrl?: string
   currentLevelId: string
   createdAt: number

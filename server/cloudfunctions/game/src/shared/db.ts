@@ -34,6 +34,27 @@ export const C = {
   scores: 'scores',
   /** 双人搭档档案（FR-17）。_id = pairKey，和双人存档同一套拼法 */
   partners: 'partners',
+  /**
+   * 用户头像审核凭证（2026-11-27 新增）。
+   *
+   * 一张表装两种文档，靠 `_id` 前缀区分：
+   * - 上传票据 `_id` = 32 位随机 hex（`prepareUpload` 签发，`auditImage` 消费）
+   * - 审核通过索引 `_id` = `approved_<sha256(fileID)>`（`assertApprovedMedia` 校验）
+   *
+   * 为什么要单独一张表而不是直接信客户端传的 avatarUrl：
+   * 昵称和头像都是用户可编辑内容，必须能证明「这张图是本人上传且审核通过的」。
+   * 只认 fileID 精确匹配，客户端换个 https 链接就绕不过去。
+   * 客户端不可直接读写，只能经云函数。
+   */
+  mediaAudits: 'media_audits',
+  /**
+   * 玩家反馈截图上传票据（2026-11-27 新增）。
+   *
+   * 反馈截图**不做内容审核**（玩家主动提交给管理员的求助材料），
+   * 但同样要走票据：证明这个 fileID 是本人刚传上来的，
+   * 服务端验完格式再转存到私有 `feedback/` 目录，客户端权限读不到。
+   */
+  feedbackUploads: 'feedback_uploads',
 } as const
 
 /**

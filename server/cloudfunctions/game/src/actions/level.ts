@@ -490,6 +490,81 @@ async function unlockNextLevels(openids: string[], levelId: string): Promise<voi
 }
 
 /**
+ * 提交前验证关卡解锁资格（2026-11-27 新增，对应缺陷 T6）。
+ *
+ * 没有 progress 记录**不等于**可以任意创建：只允许 GUIDE、已明确解锁/通关的关卡，
+ * 或「最远已通关关卡的下一关」。这条规则必须和 `room.ts` 的 `playableLevelIds`
+ * 保持一致 —— 两边口径一旦分叉，就会出现「房间里能选、提交却报未解锁」的死角。
+ *
+ * 为什么放在服务端：客户端跳过本地检查、直接构造 `level.submit` 就能白拿通关记录，
+ * 而通关记录会连带写榜单、解锁下一关、算搭档档案。这是唯一闸口。
+ */
+async function assertLevelAvailable(openid: string, levelId: string): Promise<void> {
+  const targetIndex = LEVEL_ORDER.indexOf(levelId)
+  if (targetIndex < 0) throw new ApiError(ERROR.LEVEL_NOT_FOUND)
+  // GUIDE 是所有人的初始关，不需要任何记录就能提交
+  if (targetIndex === 0) return
+
+  const res = await db.collection(C.progress).where({ openid }).limit(100).get()
+  const list: any[] = (res && res.data) || []
+
+  // 已有 unlocked / cleared 记录 → 直接放行（这是最常见的一支，含重玩）
+  const current = list.find((entry) => entry.levelId === levelId)
+  if (current && (current.status === 'unlocked' || current.status === 'cleared')) return
+
+  // 没有本关记录时，用和 `room.ts` **完全相同**的口径算「最远可玩位置」：
+  //   highestPlayable = max(最远到达, 最远通关 + 1)
+  // 只用 `furthestCleared + 1` 是不够的：`unlockNextLevels` 会写 unlocked 行，
+  // 那种行不推进 furthestCleared，但确实代表「这关已经能玩了」。
+  // 两边口径一旦分叉，就会出现「房间里能选、提交却报 4004」的死角。
+  let furthestCleared = -1
+  let furthestReached = -1
+  for (const entry of list) {
+    const index = LEVEL_ORDER.indexOf(entry.levelId)
+    if (index < 0) continue
+    if (entry.status === 'unlocked' || entry.status === 'cleared') {
+      furthestReached = Math.max(furthestReached, index)
+    }
+    if (entry.status === 'cleared') {
+      furthestCleared = Math.max(furthestCleared, index)
+    }
+  }
+
+  const highestPlayable = Math.max(furthestReached, furthestCleared + 1)
+  if (targetIndex <= highestPlayable) return
+  throw new ApiError(ERROR.LEVEL_LOCKED)
+}
+
+/**
+ * 双人提交时校验房间（2026-11-27 新增）。
+ *
+ * 之前只在「答对之后」的结算里间接碰了下房间，相当于没校验：任何人带着一个
+ * 随便编的 `code` 就能拿到双人榜的名次和搭档档案。现在前移到判题之前。
+ *
+ * 传了 `code` 才校验（单人局不传），校验四件事：
+ * 房间存在 / 本人在房里 / 房间正在玩 / 提交的关就是房间当前关。
+ *
+ * 注意这里**不判 closed**：房主离开会把房间置为 closed，此时另一个人可能刚答完，
+ * 让他正常结算比直接吞掉成绩更合理；真正的「不在开局状态」由 `status !== 'playing'` 拦。
+ */
+async function assertSubmissionRoom(params: any, ctx: ApiContext, levelId: string): Promise<void> {
+  const code = typeof params.code === 'string' ? params.code.trim().toUpperCase() : ''
+  if (!code) return
+
+  const room: RoomDoc | null = await getDoc(C.rooms, code)
+  if (!room) throw new ApiError(ERROR.ROOM_NOT_FOUND)
+  if (!room.players.some((player) => player.openid === ctx.openid)) {
+    throw new ApiError(ERROR.NOT_IN_ROOM)
+  }
+  if (room.status !== 'playing' || !room.startedAt) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '房间尚未开始游戏' })
+  }
+  if (room.levelId !== levelId) {
+    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '提交关卡与房间当前关卡不一致' })
+  }
+}
+
+/**
  * level.submit —— 提交答案 / 上报通关，服务端落库
  *
  * 答题通关的关：服务端判题，只回 correct 和剩余次数，**绝不回传正确答案**。
@@ -507,6 +582,11 @@ export async function submit(params: any, ctx: ApiContext) {
 
   const level: LevelDoc | null = await getDoc(C.levels, levelId)
   if (!level) throw new ApiError(ERROR.LEVEL_NOT_FOUND)
+
+  // 关卡存在性查完之后、判题之前：先卡解锁资格（T6），再卡双人房间状态。
+  // 顺序有讲究 —— 未解锁直接 4004，比让玩家先看到「房间未开始」更好懂。
+  await assertLevelAvailable(openid, levelId)
+  await assertSubmissionRoom(params, ctx, levelId)
 
   // 取（或建）进度记录
   const pid = progressId(openid, levelId)

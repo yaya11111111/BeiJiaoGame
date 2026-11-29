@@ -15,7 +15,7 @@
  *   查看方式 B = `admin.feedback.list`，只对 admins 名单开放。
  */
 
-import { C, db, _, getDoc, now, progressId, scoreId } from '../shared/db'
+import { C, cloud, db, _, getDoc, now, progressId, scoreId } from '../shared/db'
 import { ApiError, ERROR } from '../shared/errors'
 import { LEVEL_ORDER, scoreFromTimeMs, SCORE_RULE_VERSION } from '../shared/rules'
 import type { ApiContext, ScoreDoc } from '../shared/types'
@@ -105,8 +105,38 @@ export async function list(params: any, ctx: ApiContext) {
   const hasMore = rows.length > limit
   const page = hasMore ? rows.slice(0, limit) : rows
 
+  const items: any[] = page.map(toItem)
+  const screenshotFileIds = items
+    .map((item: any) => item.screenshotFileId)
+    .filter((fileID: unknown): fileID is string => typeof fileID === 'string' && fileID.startsWith('cloud://'))
+
+  // 此处已经完成管理员身份校验。反馈截图存放在客户端不可读的私有目录（feedback/），
+  // 仅在管理员请求列表时由服务端签发 10 分钟临时预览链接。
+  // 不要在 feedback.submit 里就把临时链接写进库：链接会过期，而且等于把私有图
+  // 的访问权外泄给了写库那一刻的任何人。
+  if (screenshotFileIds.length > 0) {
+    try {
+      const urlResult = await cloud.getTempFileURL({
+        fileList: screenshotFileIds.map((fileID: string) => ({ fileID, maxAge: 10 * 60 })),
+      })
+      const urlByFileId = new Map<string, string>()
+      for (const item of (urlResult && urlResult.fileList) || []) {
+        if (item && item.status === 0 && typeof item.tempFileURL === 'string' && item.tempFileURL) {
+          urlByFileId.set(item.fileID, item.tempFileURL)
+        }
+      }
+      for (const item of items) {
+        item.screenshotTempUrl = urlByFileId.get(item.screenshotFileId) || ''
+      }
+    } catch (error) {
+      // 反馈正文仍可查看；截图链接失败时管理员刷新列表即可重新签发。
+      console.error('[admin] failed to issue private feedback screenshot URLs:', error)
+      for (const item of items) item.screenshotTempUrl = ''
+    }
+  }
+
   return {
-    list: page.map(toItem),
+    list: items,
     hasMore,
     // 下一页传 before: nextBefore；空页把游标原样带回去，客户端不会卡死
     nextBefore: page.length > 0 ? page[page.length - 1].createdAt : before,
@@ -121,6 +151,8 @@ function toItem(doc: any) {
     category: doc.category || '',
     content: doc.content || '',
     screenshotFileId: doc.screenshotFileId || '',
+    // 字段固定存在、默认空串：客户端可以直接渲染，不用判 undefined
+    screenshotTempUrl: '',
     levelId: doc.levelId || '',
     levelTitle: doc.levelTitle || '',
     mode: doc.mode || '',

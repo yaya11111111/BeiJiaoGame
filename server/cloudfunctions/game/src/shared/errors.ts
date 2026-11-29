@@ -20,6 +20,18 @@ export const ERROR = {
   /** 提交答案时背包里缺少关卡要求的道具。不消耗容错次数 */
   MISSING_ITEM: { code: 4002, message: '缺少必要道具，先去场景里找找' },
   /**
+   * 用户提交的文字或图片未通过微信内容安全审核（2026-11-27 新增）。
+   *
+   * 昵称走 `security.msgSecCheck`、头像走 `security.imgSecCheck`。
+   * 审核不通过是**用户可修正**的问题（换一个昵称/换一张图），所以码段放在 3xxx，
+   * 不要和 4xxx 的「关卡数据/道具」、5xxx 的「服务端故障」混在一起。
+   */
+  CONTENT_REJECTED: { code: 3002, message: '内容未通过微信安全审核，请修改后重试' },
+  /** 上传媒体不符合审核接口的格式或大小限制 */
+  MEDIA_INVALID: { code: 3003, message: '图片格式不受支持或大小超过 1MB，请更换图片后重试' },
+  /** 图片尚未通过审核，禁止写入用户资料或反馈记录 */
+  MEDIA_NOT_APPROVED: { code: 3004, message: '图片尚未通过审核，暂时无法使用' },
+  /**
    * 限时关倒计时已归零后才提交（2026-11-19 新增，对应缺陷 T10）。
    *
    * 只对配了 `timeLimitSec` 的关生效，且依据是客户端上报的 `elapsedMs` ——
@@ -28,7 +40,23 @@ export const ERROR = {
    * 才上报"的正常客户端与低级改包，挡不住把 elapsedMs 改小的作弊。
    */
   TIME_UP: { code: 4003, message: '本关时间已到，不能记为通关' },
+  /**
+   * 服务端判定该关卡尚未解锁（2026-11-27 新增，对应缺陷 T6）。
+   *
+   * 规则和 `room.ts` 的 `playableLevelIds` 完全一致：只允许 GUIDE、已有
+   * unlocked/cleared 记录的关，或「最远已通关关卡的下一关」。
+   * 挡的是改包直接 `level.submit` 跳关——通关记录只能由合法进度产生。
+   */
+  LEVEL_LOCKED: { code: 4004, message: '该关卡尚未解锁，请先完成前置关卡' },
   INTERNAL: { code: 5000, message: '服务端出错了，请稍后重试' },
+  /**
+   * 内容安全服务不可用时必须 fail closed（2026-11-27 新增）。
+   *
+   * 为什么不让它 fallback 到「跳过审核继续保存」：那样违规内容就有了
+   * 一条稳定的绕过路径（把网络打挂即可），审核等于没做。
+   * 代价是审核接口抖动时用户改不了昵称/头像，所以文案要求「稍后重试」。
+   */
+  CONTENT_REVIEW_UNAVAILABLE: { code: 5001, message: '内容安全审核服务暂不可用，请稍后重试' },
 } as const
 
 /**
