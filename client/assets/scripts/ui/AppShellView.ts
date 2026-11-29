@@ -123,6 +123,7 @@ import {
   initWechatCloud,
   resolveAvatarUrls,
   resolveWechatImageUrl,
+  requireWechatPrivacy,
   previewWechatImage,
   wechatAvatarError,
 } from './WechatCloud';
@@ -640,7 +641,7 @@ export class AppShellView extends Component {
     this.cardPanel(70, 180, 620, 390, new Color(255, 252, 246, 245));
     this.washiTape(96, 574, 76, C.yellow);
     this.washiTape(586, 574, 76, C.mint);
-    this.contentTitle('北京交通大学 · 校园协作解谜', '知行谜站，', '把另一半线索说出来。');
+    this.contentTitle('北京交通大学 · 校园协作解谜', '知行谜站，', '说出另一半线索。');
     this.button('开始游戏', 180, 310, 150, 52, () => this.openModeSelect(false), C.blueDeep, C.white);
     this.button('查看校园地图', 360, 310, 170, 52, () => this.browseMap(), C.white, C.ink);
     this.levelSketchCard(720, 180, 470, 390);
@@ -3016,7 +3017,7 @@ export class AppShellView extends Component {
       { id: 'clues', label: '线索记录' },
       { id: 'eggs', label: '关卡彩蛋' },
     ];
-    this.roundRect(this.root!, 452, 42, 758, 571, new Color(255, 252, 246, 210), C.lineSoft, 12);
+    this.roundRect(this.root!, 400, 42, 810, 571, new Color(255, 252, 246, 210), C.lineSoft, 12);
     tabs.forEach((tab, index) => {
       const x = 880 + index * 135;
       const active = this.collectionTab === tab.id;
@@ -4404,6 +4405,7 @@ export class AppShellView extends Component {
     this.posterNotice = '正在生成截图...';
     this.render();
     try {
+      await requireWechatPrivacy();
       if (!canvas || typeof canvas.toTempFilePath !== 'function') {
         throw new Error('当前微信版本不支持画布导出');
       }
