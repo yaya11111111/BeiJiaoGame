@@ -116,8 +116,9 @@ import { loadUiSettings, saveUiSettings } from './SettingsStore';
 import { mountLevel } from '../level/LevelMountView';
 import type { LevelReview } from '../level/LevelRuntime';
 import {
-  chooseAndUploadWechatAvatar,
   chooseAndUploadWechatImage,
+  chooseCompressedWechatImage,
+  uploadWechatCloudFile,
   initWechatCloud,
   resolveWechatImageUrl,
   previewWechatImage,
@@ -196,18 +197,21 @@ interface CampusBuildingSpec {
 }
 
 const C = {
-  ink: new Color(41, 51, 68, 255),
-  muted: new Color(119, 128, 146, 255),
-  bg: new Color(232, 237, 243, 255),
-  paper: new Color(255, 250, 240, 255),
-  blue: new Color(107, 145, 201, 255),
-  blueDeep: new Color(65, 105, 163, 255),
-  mint: new Color(156, 207, 189, 255),
-  coral: new Color(242, 147, 120, 255),
-  yellow: new Color(244, 201, 106, 255),
-  line: new Color(210, 202, 185, 255),
-  lineSoft: new Color(224, 218, 205, 255),
-  shadow: new Color(41, 51, 68, 18),
+  ink: new Color(31, 42, 51, 255),
+  muted: new Color(111, 122, 131, 255),
+  bg: new Color(244, 240, 231, 255),
+  paper: new Color(255, 252, 246, 255),
+  blue: new Color(127, 166, 181, 255),
+  blueDeep: new Color(47, 93, 115, 255),
+  mint: new Color(169, 205, 189, 255),
+  coral: new Color(209, 121, 95, 255),
+  yellow: new Color(217, 164, 65, 255),
+  line: new Color(217, 208, 190, 255),
+  lineSoft: new Color(232, 224, 208, 255),
+  shadow: new Color(31, 42, 51, 20),
+  topbar: new Color(255, 249, 238, 255),
+  topbarText: new Color(31, 42, 51, 255),
+  navMuted: new Color(119, 130, 136, 255),
   green: new Color(95, 147, 108, 255),
   locked: new Color(157, 163, 159, 255),
   white: Color.WHITE,
@@ -320,6 +324,7 @@ export class AppShellView extends Component {
   private feedbackHistory: FeedbackReceipt[] = [];
   /** 从哪个页面点进反馈页的，回退时用 */
   private feedbackEntryPage: 'settings' | 'result' | 'room' = 'settings';
+  private feedbackGuideOpen = false;
   private posterBusy = false;
   private posterNotice = '';
   private adminAccess = false;
@@ -536,6 +541,7 @@ export class AppShellView extends Component {
     }
     const bleed = Math.max(0, (this.lastVisibleWidth - W) / 2);
     this.rect(this.root, W + bleed * 2, H, -bleed, 0, C.bg);
+    this.drawPaperTexture(bleed);
     // 地图页需要让地图层位于页面背景之上、顶栏之下。
     // 其他页面保持原来的“顶栏 -> 页面内容”绘制顺序。
     if (this.state.page === 'map') {
@@ -565,17 +571,20 @@ export class AppShellView extends Component {
       this.drawInvitePrompt();
     }
     if (this.offlinePartnerName) this.drawOfflineNotice();
+    if (this.feedbackGuideOpen) this.drawFeedbackGuide();
   }
 
   private drawTopbar(): void {
     const bleed = Math.max(0, (this.lastVisibleWidth - W) / 2);
-    this.rect(this.root!, W + bleed * 2, TOPBAR_H, -bleed, H - TOPBAR_H, new Color(255, 250, 240, 232), new Color(225, 218, 205, 255));
-    this.roundRect(this.root!, 40, 40, 42, H - 59, C.yellow, C.ink, 10);
+    this.rect(this.root!, W + bleed * 2, 4, -bleed, H - TOPBAR_H - 4, new Color(31, 42, 51, 16), new Color(0, 0, 0, 0));
+    this.rect(this.root!, W + bleed * 2, TOPBAR_H, -bleed, H - TOPBAR_H, C.topbar, new Color(0, 0, 0, 0));
+    this.rect(this.root!, W + bleed * 2, 1, -bleed, H - TOPBAR_H, C.lineSoft, new Color(0, 0, 0, 0));
+    this.roundRect(this.root!, 40, 40, 42, H - 59, C.yellow, new Color(0, 0, 0, 0), 10);
     this.text('知', 62, H - 39, 24, C.ink, 36, 'CENTER', true);
-    this.text('知行谜站', 94, H - 36, 17, C.ink, 150, 'LEFT', true);
+    this.text('知行谜站', 94, H - 36, 17, C.topbarText, 150, 'LEFT', true);
 
     if (!this.state.profile) {
-      this.text('北京交通大学 · 校园协作解谜', 226, H - 39, 14, C.muted, 260, 'LEFT');
+      this.text('北京交通大学 · 校园协作解谜', 226, H - 39, 14, C.navMuted, 260, 'LEFT');
       return;
     }
 
@@ -586,7 +595,7 @@ export class AppShellView extends Component {
     this.topNav('个人记录', 680, 'records');
     this.topNav('排行榜', 775, 'ranking');
     this.topNav('设置', 870, 'settings');
-    this.circle(1150, H - 39, 18, C.blue);
+    this.circle(1150, H - 39, 18, C.blueDeep);
     this.text((this.state.profile.nickname || '我').slice(0, 1), 1150, H - 39, 18, C.white, 36, 'CENTER', true);
   }
 
@@ -594,8 +603,8 @@ export class AppShellView extends Component {
     const active = this.state.page === page;
     const width = page === 'home' || page === 'settings' ? 76 : 90;
     if (active) {
-      this.roundRect(this.root!, width + 6, 32, x - (width + 6) / 2, H - 55, new Color(255, 250, 240, 235), new Color(0, 0, 0, 0), 10);
-      this.roundRect(this.root!, width * 0.5, 3, x - width * 0.25, H - 57, C.blueDeep, new Color(0, 0, 0, 0), 2);
+      this.roundRect(this.root!, width + 4, 30, x - (width + 4) / 2, H - 54, new Color(217, 164, 65, 38), new Color(0, 0, 0, 0), 9);
+      this.roundRect(this.root!, width * 0.56, 3, x - width * 0.28, H - 56, C.blueDeep, new Color(0, 0, 0, 0), 2);
     }
     this.button(title, x, H - 39, width, 38, () => {
       if (this.cloudRoom && this.state.room) {
@@ -610,7 +619,7 @@ export class AppShellView extends Component {
       } else {
         this.setState(navigateTo(this.state, page));
       }
-    }, active ? new Color(0, 0, 0, 0) : new Color(0, 0, 0, 0), active ? C.ink : C.muted, false);
+    }, new Color(0, 0, 0, 0), active ? C.topbarText : C.navMuted, false);
   }
 
   private drawSignin(): void {
@@ -621,14 +630,17 @@ export class AppShellView extends Component {
   }
 
   private drawHome(): void {
+    this.cardPanel(70, 180, 620, 390, new Color(255, 252, 246, 245));
+    this.washiTape(96, 574, 76, C.yellow);
+    this.washiTape(586, 574, 76, C.mint);
     this.contentTitle('北京交通大学 · 校园协作解谜', '知行谜站，', '把另一半线索说出来。');
     this.button('开始游戏', 180, 310, 150, 52, () => this.openModeSelect(false), C.blueDeep, C.white);
     this.button('查看校园地图', 360, 310, 170, 52, () => this.browseMap(), C.white, C.ink);
-    this.levelSketchCard(720, 212, 470, 300);
-    this.featureCard('⌁', '校园地图', 90, 82, C.mint, () => this.browseMap());
-    this.featureCard('◎', '单人 / 好友', 310, 82, C.yellow, () => this.openModeSelect(false));
-    this.featureCard('▤', '成就图鉴', 530, 82, C.coral, () => this.setState(navigateTo(this.state, 'collection')));
-    this.progressPanel(750, 82, 410, 100, () => this.setState(navigateTo(this.state, 'levels')));
+    this.levelSketchCard(720, 180, 470, 390);
+    this.featureCard('⌁', '校园地图', 90, 64, C.mint, () => this.browseMap());
+    this.featureCard('◎', '单人 / 好友', 310, 64, C.yellow, () => this.openModeSelect(false));
+    this.featureCard('▤', '成就图鉴', 530, 64, C.coral, () => this.setState(navigateTo(this.state, 'collection')));
+    this.progressPanel(750, 64, 410, 100, () => this.setState(navigateTo(this.state, 'levels')));
   }
 
   private drawModeSelect(): void {
@@ -1086,8 +1098,8 @@ export class AppShellView extends Component {
       const count = this.collectionTab === 'levels' ? Math.ceil(this.state.collection.length / 4)
         : this.collectionTab === 'clues' ? Math.ceil(this.comicCardLevels().length / 3)
           : getMapNodes(this.state).filter((node) => node.visible !== false).length;
-      const maxScroll = Math.max(0, count - (this.collectionTab === 'eggs' ? 6 : 2));
-      const rowHeight = this.collectionTab === 'eggs' ? 66 : this.collectionTab === 'clues' ? 175 : 155;
+      const maxScroll = Math.max(0, count - (this.collectionTab === 'eggs' ? 6 : this.collectionTab === 'levels' ? 3 : 2));
+      const rowHeight = this.collectionTab === 'eggs' ? 66 : this.collectionTab === 'clues' ? 175 : 125;
       this.scrollCollection((distance > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(distance) / rowHeight)), maxScroll);
     } else if (gesture === 'records') {
       const maxScroll = Math.max(0, buildLevelRecordRows(this.state).length - 5);
@@ -3000,21 +3012,21 @@ export class AppShellView extends Component {
       { id: 'clues', label: '线索记录' },
       { id: 'eggs', label: '关卡彩蛋' },
     ];
+    this.roundRect(this.root!, 452, 42, 758, 571, new Color(255, 252, 246, 210), C.lineSoft, 12);
     tabs.forEach((tab, index) => {
       const x = 880 + index * 135;
       const active = this.collectionTab === tab.id;
-      this.textButton(tab.label, x, 592, 120, 38, () => {
+      this.button(tab.label, x, 592, 120, 36, () => {
         this.collectionTab = tab.id;
         this.collectionScrollRow = 0;
         this.render();
-      }, active ? C.blueDeep : C.muted, new Color(0, 0, 0, 0));
-      if (active) this.rect(this.root!, 84, 3, x - 42, 568, C.blueDeep);
+      }, active ? C.blueDeep : new Color(0, 0, 0, 0), active ? C.white : C.ink, false);
     });
   }
 
   private drawCollectionLevels(): void {
     const columns = 4;
-    const visibleRows = 2;
+    const visibleRows = 3;
     const entries = this.state.collection;
     const maxScroll = Math.max(0, Math.ceil(entries.length / columns) - visibleRows);
     this.collectionScrollRow = Math.min(this.collectionScrollRow, maxScroll);
@@ -3145,14 +3157,9 @@ export class AppShellView extends Component {
 
   private drawRecords(): void {
     this.pageHeading('个人记录', '每一关的通关状态、最好用时和图鉴收集情况');
-    const extraWidth = Math.max(0, (this.lastVisibleWidth - W) / 2);
     const summary = buildRecordsSummary(this.state);
     const cards: Array<{ label: string; value: string; color: Color }> = [
-      {
-        label: '已通关',
-        value: summary.cleared + ' / ' + summary.total,
-        color: C.mint,
-      },
+      { label: '已通关', value: summary.cleared + ' / ' + summary.total, color: C.mint },
       {
         label: '平均最好成绩',
         value: summary.averageBestSec === null ? '--:--' : formatTime(summary.averageBestSec),
@@ -3169,48 +3176,52 @@ export class AppShellView extends Component {
         color: C.coral,
       },
     ];
+
+    // 左侧总览，右侧明细；不再把四张统计卡横着铺满。
+    this.cardPanel(70, 100, 280, 430, new Color(255, 252, 246, 245));
+    this.text('本机档案', 98, 492, 13, C.muted, 160, 'LEFT', true);
     cards.forEach((card, index) => {
-      const x = 70 + index * 285;
-      this.cardPanel(x, 402, 268, 112);
-      this.roundRect(this.root!, 10, 52, x + 22, 440, card.color, new Color(0, 0, 0, 0), 5);
-      this.text(card.label, x + 46, 468, 17, C.muted, 200, 'LEFT', true);
-      this.text(card.value, x + 46, 433, 24, C.ink, 206, 'LEFT', true);
+      const y = 430 - index * 92;
+      this.roundRect(this.root!, 6, 44, 98, y - 22, card.color, new Color(0, 0, 0, 0), 3);
+      this.text(card.label, 118, y + 12, 13, C.muted, 190, 'LEFT', true);
+      this.text(card.value, 118, y - 12, 22, C.ink, 200, 'LEFT', true);
     });
 
-    this.roundRect(this.root!, 1084, 30, 105, 338, new Color(255, 252, 246, 170), new Color(0, 0, 0, 0), 8);
-    this.text('关卡', 105, 352, 19, C.muted, 130, 'LEFT', true);
-    this.text('地点', 255 + extraWidth * 0.1, 352, 19, C.muted, 320, 'LEFT', true);
-    this.text('状态', 620 + extraWidth * 0.35, 352, 19, C.muted, 130, 'LEFT', true);
-    this.text('最好用时', 805 + extraWidth * 0.6, 352, 19, C.muted, 160, 'LEFT', true);
-    this.text('彩蛋', 1020 + extraWidth * 0.9, 352, 19, C.muted, 130, 'LEFT', true);
-    this.road(105, 338, 1160 + extraWidth, 338, 1, new Color(226, 222, 212, 255));
+    this.cardPanel(380, 100, 830, 430, new Color(255, 252, 246, 235));
+    this.text('关卡明细', 410, 480, 19, C.ink, 300, 'LEFT', true);
+    this.road(408, 462, 1182, 462, 1, C.lineSoft);
+
+    this.text('关卡', 410, 438, 14, C.muted, 100, 'LEFT', true);
+    this.text('地点', 540, 438, 14, C.muted, 260, 'LEFT', true);
+    this.text('状态', 840, 438, 14, C.muted, 100, 'LEFT', true);
+    this.text('最好用时', 1000, 438, 14, C.muted, 100, 'LEFT', true);
+    this.text('彩蛋', 1110, 438, 14, C.muted, 80, 'LEFT', true);
 
     const rows = buildLevelRecordRows(this.state);
     const visibleRows = 5;
     const maxScroll = Math.max(0, rows.length - visibleRows);
     this.recordsScrollIndex = Math.min(this.recordsScrollIndex, maxScroll);
     rows.slice(this.recordsScrollIndex, this.recordsScrollIndex + visibleRows).forEach((row, index) => {
-      const y = 306 - index * 44;
+      const y = 404 - index * 50;
       if (index % 2 === 1) {
-          this.roundRect(this.root!, 1084, 38, 105, y - 19, new Color(255, 255, 255, 95), new Color(0, 0, 0, 0), 8);
-        }
-        this.text(row.title, 105, y, 23, C.ink, 130, 'LEFT', true);
-      this.text(row.place, 255 + extraWidth * 0.1, y, 23, C.ink, 340, 'LEFT');
-      this.text(this.stateTextFromState(row.state), 620 + extraWidth * 0.35, y, 22, this.stateColorFromState(row.state), 130, 'LEFT', true);
-      this.text(row.bestText, 805 + extraWidth * 0.6, y, 22, row.bestSec === undefined ? C.muted : C.ink, 160, 'LEFT');
+        this.roundRect(this.root!, 790, 38, 404, y - 19, new Color(255, 255, 255, 95), new Color(0, 0, 0, 0), 8);
+      }
+      this.text(row.title, 410, y, 18, C.ink, 110, 'LEFT', true);
+      this.text(row.place, 540, y, 17, C.ink, 280, 'LEFT');
+      this.text(this.stateTextFromState(row.state), 840, y, 16, this.stateColorFromState(row.state), 100, 'LEFT', true);
+      this.text(row.bestText, 1000, y, 16, row.bestSec === undefined ? C.muted : C.ink, 100, 'LEFT');
       this.text(
         row.state === 'completed' && this.state.library.eggTotals[row.levelId] > 0
           ? this.state.library.eggs.filter((egg) => egg.levelId === row.levelId).length + ' / ' + this.state.library.eggTotals[row.levelId]
           : '—',
-        1020 + extraWidth * 0.9,
+        1110,
         y,
-        22,
+        16,
         C.muted,
-        130,
+        80,
         'LEFT',
       );
     });
-
 
     this.button('搭档档案', 790, 592, 130, 40, () => this.openPartners(), C.white, C.ink);
     this.button('打开成就图鉴', 960, 592, 160, 40, () => {
@@ -3347,14 +3358,109 @@ export class AppShellView extends Component {
   }
 
   private drawRanking(): void {
-    this.pageHeading('排行榜', '');
-    this.rankingTabBar();
-    this.drawRankingLevels();
-    if (this.rankingLoading) this.text('正在加载...', 70, 118, 13, C.muted, 300, 'LEFT');
-    else if (this.rankingNotice) this.text(this.rankingNotice, 70, 118, 13, C.coral, 760, 'LEFT');
-    this.textButton('刷新榜单', 1160, 96, 130, 34, () => {
+    this.pageHeading('排行榜', '按关卡查看单人 / 双人最好成绩');
+    const node = MAP_NODES.filter((item) => item.levelId === this.rankingLevelId)[0];
+    const modeLabel = this.rankingTab === 'duo' ? '双人' : '单人';
+
+    // 左侧筛选栏
+    this.cardPanel(70, 100, 280, 430, new Color(255, 252, 246, 245));
+    const modes: Array<{ id: RankingTab; label: string }> = [
+      { id: 'solo', label: '单人' },
+      { id: 'duo', label: '双人' },
+    ];
+    modes.forEach((mode, index) => {
+      const x = 170 + index * 100;
+      const active = this.rankingTab === mode.id;
+      this.button(mode.label, x, 480, 92, 34, () => {
+        this.rankingTab = mode.id;
+        this.rankingScrollRow = 0;
+        this.rankingEntries = [];
+        this.rankingMine = null;
+        this.rankingTotal = 0;
+        this.rankingLoading = true;
+        void this.loadRanking(this.rankingLevelId, true);
+        this.render();
+      }, active ? C.blueDeep : C.paper, active ? C.white : C.ink);
+    });
+
+    RANKING_LEVEL_IDS.forEach((levelId, index) => {
+      const y = 410 - index * 30;
+      const levelNode = MAP_NODES.filter((item) => item.levelId === levelId)[0];
+      const active = this.rankingLevelId === levelId;
+      if (active) {
+        this.roundRect(this.root!, 236, 30, 98, y - 15, C.blueDeep, new Color(0, 0, 0, 0), 8);
+      }
+      this.text(levelNode ? levelNode.title.replace('第 ', '').replace(' 关', '') : levelId, 118, y, 14, active ? C.white : C.muted, 30, 'CENTER', true);
+      this.text(levelNode ? levelNode.place : levelId, 140, y, 14, active ? C.white : C.ink, 170, 'LEFT', true);
+      this.button('', 216, y, 236, 30, () => {
+        this.rankingLevelId = levelId;
+        this.rankingScrollRow = 0;
+        this.rankingEntries = [];
+        this.rankingMine = null;
+        this.rankingTotal = 0;
+        this.rankingLoading = true;
+        void this.loadRanking(levelId, true);
+        this.render();
+      }, new Color(0, 0, 0, 0), C.white, false);
+    });
+
+    // 右侧榜单
+    this.cardPanel(380, 100, 830, 430, new Color(255, 252, 246, 235));
+    this.text(node ? node.title + ' · ' + node.place : this.rankingLevelId, 410, 480, 19, C.ink, 520, 'LEFT', true);
+    this.text(
+      modeLabel + '榜 · ' + (this.rankingMine ? '第 ' + this.rankingMine.rank + ' 名 / ' + this.rankingTotal + ' 人' : '共 ' + this.rankingTotal + ' 人'),
+      1010,
+      480,
+      13,
+      C.muted,
+      170,
+      'LEFT',
+    );
+    this.road(408, 462, 1182, 462, 1, C.lineSoft);
+
+    this.text('名次', 420, 438, 14, C.muted, 80, 'LEFT', true);
+    this.text('玩家', 500, 438, 14, C.muted, 380, 'LEFT', true);
+    this.text('用时', 1030, 438, 14, C.muted, 100, 'LEFT', true);
+
+    if (this.rankingLoading && this.rankingEntries.length === 0) {
+      this.text('正在加载榜单...', 795, 300, 18, C.muted, 500, 'CENTER');
+      return;
+    }
+    if (this.rankingEntries.length === 0) {
+      this.text('这一关还没有排行数据', 795, 320, 20, C.ink, 500, 'CENTER', true);
+      this.text('通关后成绩会出现在这里。', 795, 286, 14, C.muted, 500, 'CENTER');
+      return;
+    }
+
+    const visibleRows = 5;
+    const maxScroll = Math.max(0, this.rankingEntries.length - visibleRows);
+    this.rankingScrollRow = Math.min(this.rankingScrollRow, maxScroll);
+    this.rankingEntries
+      .slice(this.rankingScrollRow, this.rankingScrollRow + visibleRows)
+      .forEach((entry, index) => {
+        const y = 404 - index * 50;
+        if (index % 2 === 1) {
+          this.roundRect(this.root!, 790, 38, 404, y - 19, new Color(255, 255, 255, 95), new Color(0, 0, 0, 0), 8);
+        }
+        if (entry.isMe) {
+          this.roundRect(this.root!, 790, 38, 404, y - 19, new Color(255, 244, 214, 210), new Color(0, 0, 0, 0), 10);
+        }
+        const medalColor = entry.rank === 1 ? C.yellow : entry.rank === 2 ? C.mint : entry.rank === 3 ? C.coral : new Color(236, 238, 241, 255);
+        this.circle(430, y, 15, medalColor, C.line);
+        this.text(rankLabel(entry.rank), 430, y, 14, C.ink, 30, 'CENTER', true);
+        const firstPlayer = entry.players[0];
+        this.circle(486, y, 14, new Color(232, 238, 230, 255), C.line);
+        this.text(((firstPlayer?.nickname || entry.nickname || '友')).slice(0, 1), 486, y, 13, C.ink, 28, 'CENTER', true);
+        const names = entry.players.length > 0 ? entry.players.map((player) => player.nickname) : [entry.nickname];
+        const isMe = entry.players.some((player) => player.isMe) || entry.isMe;
+        this.text(names.join(' / ') + (isMe ? '（我）' : ''), 512, y, 18, isMe ? C.blueDeep : C.ink, 470, 'LEFT', true);
+        this.text(formatTime(entry.timeSec), 1030, y, 17, C.ink, 110, 'LEFT');
+      });
+
+    this.textButton('刷新榜单', 1150, 70, 120, 32, () => {
       void this.loadRanking(this.rankingLevelId);
     }, C.blueDeep);
+    if (this.rankingNotice) this.text(this.rankingNotice, 410, 70, 12, C.coral, 700, 'LEFT');
   }
 
   private drawPartnersPage(): void {
@@ -3506,7 +3612,6 @@ export class AppShellView extends Component {
       this.text('和好友一起通关后，这里会出现合作记录。', 640, 310, 15, C.muted, 520, 'CENTER');
       return;
     }
-    this.text('一起玩过的搭档', 96, 552, 16, C.muted, 400, 'LEFT', true);
     const pageCount = Math.max(1, Math.ceil(this.partnerEntries.length / 4));
     this.partnerPage = Math.max(0, Math.min(pageCount - 1, this.partnerPage));
     this.partnerEntries.slice(this.partnerPage * 4, this.partnerPage * 4 + 4).forEach((partner, index) => {
@@ -3650,15 +3755,6 @@ export class AppShellView extends Component {
     this.settingRow('背景音乐', this.state.settings.bgmEnabled, settingsX + 26, settingsY + 266);
     this.settingRow('操作音效', this.state.settings.sfxEnabled, settingsX + 26, settingsY + 154);
     this.settingRow('新手提示', this.state.settings.tutorialEnabled, settingsX + 26, settingsY + 42);
-    this.text(
-      '隐私：仅使用微信身份标识与自设昵称，不采集姓名、手机号、密码。',
-      72,
-      56,
-      13,
-      C.muted,
-      1100,
-      'LEFT',
-    );
   }
 
   // ------------------------------------------------------------ 意见反馈（FR-14）
@@ -3670,9 +3766,31 @@ export class AppShellView extends Component {
 
   private openFeedback(from: 'settings' | 'result' | 'room'): void {
     this.feedbackEntryPage = from;
-    this.feedbackStatus = '';
-    this.feedbackStatusKind = 'idle';
-    this.setState(navigateTo(this.state, 'feedback'));
+    this.feedbackGuideOpen = true;
+    this.render();
+  }
+
+  private drawFeedbackGuide(): void {
+    const bleed = Math.max(0, (this.lastVisibleWidth - W) / 2);
+    const overlay = this.rect(this.root!, W + bleed * 2, H, -bleed, 0, new Color(31, 42, 51, 145));
+    overlay.on(Node.EventType.TOUCH_END, () => {}, this);
+    this.cardPanel(390, 190, 500, 360, C.paper);
+    this.text('意见反馈', 640, 510, 26, C.ink, 400, 'CENTER', true);
+    const steps = [
+      '点击右上角「···」',
+      '选择「反馈与投诉」',
+      '选择「功能异常」并填写问题',
+    ];
+    steps.forEach((step, index) => {
+      const y = 440 - index * 74;
+      this.circle(470, y, 18, C.yellow, C.ink);
+      this.text(String(index + 1), 470, y, 16, C.ink, 36, 'CENTER', true);
+      this.text(step, 510, y, 17, C.ink, 330, 'LEFT', true);
+    });
+    this.button('知道了', 640, 232, 160, 44, () => {
+      this.feedbackGuideOpen = false;
+      this.render();
+    }, C.blueDeep, C.white);
   }
 
   private async checkAdminAccess(): Promise<void> {
@@ -4622,6 +4740,16 @@ export class AppShellView extends Component {
         profile: { ...this.state.profile, nickname: result.nickname },
       });
     } catch (error) {
+      if (error instanceof CloudError && error.code === 3002) {
+        this.profileNoticeText = '昵称未通过内容审核，换一个试试。';
+        this.render();
+        return;
+      }
+      if (error instanceof CloudError && error.code === 5001) {
+        this.profileNoticeText = '审核服务开小差了，稍后再试。';
+        this.render();
+        return;
+      }
       this.profileNoticeText = this.cloudErrorText(error, '昵称保存失败，请稍后重试。');
       this.render();
     }
@@ -4634,25 +4762,38 @@ export class AppShellView extends Component {
       return;
     }
     try {
-      this.profileNoticeText = '请选择相册图片或拍照...';
+      this.profileNoticeText = '正在选择并压缩图片...';
       this.render();
-      const avatar = await chooseAndUploadWechatAvatar();
-      let result: { nickname: string; avatarUrl?: string };
-      try {
-        result = await this.cloudApi.updateProfile(this.state.profile.nickname, avatar.fileID);
-      } catch (error) {
-        throw wechatAvatarError('保存头像资料', error);
-      }
-      this.profileAvatarSource = avatar.previewUrl;
+      const picked = await chooseCompressedWechatImage();
+      this.profileNoticeText = '正在上传到隔离区...';
+      this.render();
+      const ticket = await this.cloudApi.call<{ ticketId: string; cloudPath: string }>('media.prepareUpload', { purpose: 'avatar' });
+      const uploadedFileId = await uploadWechatCloudFile(ticket.cloudPath, picked.filePath);
+      this.profileNoticeText = '正在进行头像安全审核...';
+      this.render();
+      const audited = await this.cloudApi.call<{ fileID: string }>('media.auditImage', {
+        ticketId: ticket.ticketId,
+        fileID: uploadedFileId,
+      });
+      const result = await this.cloudApi.updateProfile(this.state.profile.nickname, audited.fileID);
+      this.profileAvatarSource = await resolveWechatImageUrl(audited.fileID).catch(() => picked.previewUrl);
       this.profileAvatarSpriteFrame = null;
       this.profileAvatarLoadStarted = false;
-      this.profileNoticeText = '头像已上传并保存。';
+      this.profileNoticeText = '头像已通过审核并保存。';
       this.setState({
         ...this.state,
-        profile: { ...this.state.profile, avatarUrl: result.avatarUrl || avatar.fileID },
+        profile: { ...this.state.profile, avatarUrl: result.avatarUrl || audited.fileID },
       });
     } catch (error) {
-      this.profileNoticeText = error instanceof Error ? error.message : wechatAvatarError('头像处理', error).message;
+      if (error instanceof CloudError && error.code === 3003) {
+        this.profileNoticeText = '图片超过 1MB 或尺寸过大，请换一张更小的图片。';
+      } else if (error instanceof CloudError && error.code === 3004) {
+        this.profileNoticeText = '图片未通过审核，请更换后重试。';
+      } else if (error instanceof CloudError && error.code === 3002) {
+        this.profileNoticeText = '昵称未通过内容审核，请先修改昵称。';
+      } else {
+        this.profileNoticeText = error instanceof Error ? error.message : wechatAvatarError('头像处理', error).message;
+      }
       console.warn('[AppShellView] 头像上传失败', error);
       this.render();
     }
@@ -4699,23 +4840,22 @@ export class AppShellView extends Component {
 
   private contentTitle(eyebrow: string, titleA: string, titleB: string): void {
     this.text(eyebrow, 90, 565, 14, C.blueDeep, 420, 'LEFT', true);
-    this.text(titleA, 90, 508, 50, C.ink, 520, 'LEFT', true);
-    this.text(titleB, 90, 452, 50, C.blueDeep, 620, 'LEFT', true);
+    this.text(titleA, 90, 508, 46, C.ink, 560, 'LEFT', true);
+    this.text(titleB, 90, 452, 46, C.blueDeep, 560, 'LEFT', true);
   }
 
-  private pageHeading(title: string, body: string): void {
-    // 统一页头：左侧色条 + 标题 + 说明 + 细分隔线。
-    this.roundRect(this.root!, 5, 46, 70, 567, C.coral, new Color(0, 0, 0, 0), 3);
-    this.text(title, 88, 590, 34, C.ink, 520, 'LEFT', true);
-    if (body) this.text(body, 88, 551, 16, C.muted, 820, 'LEFT');
+  private pageHeading(title: string, _body: string): void {
+    // 页头只保留标题和一条分隔线，不再堆说明性小字。
+    this.roundRect(this.root!, 5, 46, 70, 567, C.yellow, new Color(0, 0, 0, 0), 3);
+    this.text(title, 88, 590, 34, C.ink, 620, 'LEFT', true);
     this.road(70, 531, 1210, 531, 1, C.lineSoft);
   }
 
   private levelSketchCard(x: number, y: number, w: number, h: number): void {
     const node = this.currentPreviewNode();
-    this.roundRect(this.root!, w, h, x, y, new Color(185, 216, 205, 255), C.ink, 22);
-    this.text(node.title + ' · ' + node.place, x + 30, y + h - 34, 17, C.ink, w - 60, 'LEFT', true);
-    this.drawLevelSketch(node.levelId, x + 24, y + 30, w - 48, h - 82);
+    this.roundRect(this.root!, w, h, x, y, new Color(255, 252, 246, 245), C.lineSoft, 22);
+    this.text(node.title + ' · ' + node.place, x + 30, y + h - 40, 18, C.ink, w - 60, 'LEFT', true);
+    this.drawLevelSketch(node.levelId, x + 24, y + 30, w - 48, h - 92);
   }
 
   private currentPreviewNode(): MapNodeView {
@@ -4801,6 +4941,7 @@ export class AppShellView extends Component {
 
   private featureCard(icon: string, title: string, x: number, y: number, color: Color, onClick: () => void): void {
     this.cardPanel(x, y, 200, 95);
+    this.roundRect(this.root!, 200, 7, x, y + 88, color, new Color(0, 0, 0, 0), 3);
     this.roundRect(this.root!, 42, 42, x + 22, y + 28, color, C.ink, 12);
     this.text(icon, x + 43, y + 49, 24, C.ink, 42, 'CENTER', true);
     this.text(title, x + 82, y + 49, 19, C.ink, 98, 'LEFT', true);
@@ -4814,6 +4955,7 @@ export class AppShellView extends Component {
     const completed = getMapNodes(this.state).filter((node) => node.state === 'completed').length;
     const unlocked = getMapNodes(this.state).filter((node) => node.state !== 'locked').length;
     this.cardPanel(x, y, w, h);
+    this.washiTape(x + 26, y + h - 6, 72, C.blue);
     this.text('地图进度', x + 24, y + 76, 20, C.ink, 160, 'LEFT', true);
     this.text('已开放 ' + unlocked + '/' + MAP_NODES.length + ' · 已通关 ' + completed + '/' + MAP_NODES.length, x + 24, y + 40, 16, C.muted, 250, 'LEFT');
     this.button('', x + w / 2, y + h / 2, w, h, onClick, new Color(0, 0, 0, 0), C.white, false);
@@ -4830,14 +4972,15 @@ export class AppShellView extends Component {
   private collectionCard(entry: CollectionEntry, index: number): void {
     const col = index % 4;
     const row = Math.floor(index / 4);
-    const x = 70 + col * 270;
-    const y = 390 - row * 155;
+    const x = 80 + col * 270;
+    const y = 385 - row * 125;
     const fill = entry.unlocked ? C.paper : new Color(228, 229, 225, 255);
-    this.cardPanel(x, y, 260, 130, fill);
-    this.roundRect(this.root!, 64, 64, x + 20, y + 34, entry.unlocked ? C.mint : C.locked, C.ink, 14);
-    this.text(entry.unlocked ? '✓' : '?', x + 52, y + 66, 30, C.white, 64, 'CENTER', true);
-    this.text(entry.unlocked ? entry.title : '未解锁', x + 100, y + 82, 16, entry.unlocked ? C.ink : C.locked, 145, 'LEFT', true);
-    this.text(entry.unlocked ? (entry.description || '地图探索') : '地图探索', x + 100, y + 46, 11, C.muted, 145, 'LEFT');
+    this.cardPanel(x, y, 250, 112, fill);
+    this.roundRect(this.root!, 250, 6, x, y + 106, entry.unlocked ? C.yellow : new Color(200, 200, 194, 180), new Color(0, 0, 0, 0), 3);
+    this.roundRect(this.root!, 56, 56, x + 18, y + 28, entry.unlocked ? C.mint : C.locked, C.ink, 12);
+    this.text(entry.unlocked ? '✓' : '?', x + 46, y + 56, 26, C.white, 56, 'CENTER', true);
+    this.text(entry.unlocked ? entry.title : '未解锁', x + 88, y + 72, 16, entry.unlocked ? C.ink : C.locked, 145, 'LEFT', true);
+    this.text(entry.unlocked ? (entry.description || '') : '', x + 88, y + 42, 10, C.muted, 145, 'LEFT');
   }
 
   private drawProfileAvatar(x: number, y: number, radius: number, nickname: string, avatarUrl?: string): void {
@@ -5139,6 +5282,23 @@ export class AppShellView extends Component {
     ui.setAnchorPoint(0, 0);
     node.setPosition(new Vec3(x, y, 0));
     return node;
+  }
+
+  private washiTape(x: number, y: number, width: number, color: Color): void {
+    this.roundRect(this.root!, width, 13, x, y, new Color(color.r, color.g, color.b, 150), new Color(0, 0, 0, 0), 3);
+  }
+
+  /** 很淡的纸张点阵，让整页不再像纯色 PPT 背景。 */
+  private drawPaperTexture(bleed: number): void {
+    const node = this.makeNode('paper-texture', this.root!, W + bleed * 2, H, -bleed, 0);
+    const g = node.addComponent(Graphics);
+    g.fillColor = new Color(31, 42, 51, 10);
+    for (let y = 24; y < H; y += 56) {
+      for (let x = 24 + ((y / 56) % 2) * 28; x < W; x += 56) {
+        g.circle(x, y, 1.2);
+      }
+    }
+    g.fill();
   }
 
   private cardPanel(x: number, y: number, width: number, height: number, fill: Color = new Color(255, 250, 240, 230)): void {
