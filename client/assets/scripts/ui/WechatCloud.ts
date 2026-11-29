@@ -37,6 +37,10 @@ type WxRuntime = {
     success: (result: { tempFilePath: string }) => void;
     fail: (error: unknown) => void;
   }) => void;
+  requirePrivacyAuthorize?: (options: {
+    success: () => void;
+    fail: (error: unknown) => void;
+  }) => void;
 };
 
 let initialized = false;
@@ -74,6 +78,18 @@ export function resetWechatCloudInitForTest(): void {
   initialized = false;
 }
 
+/** 调用相册/保存图片前先弹微信隐私协议。未配置隐私接口时直接放行。 */
+export function requireWechatPrivacy(): Promise<void> {
+  const runtime = getWxRuntime();
+  if (!runtime?.requirePrivacyAuthorize) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    runtime.requirePrivacyAuthorize!({
+      success: () => resolve(),
+      fail: () => reject(new Error('需要同意隐私保护指引后才能使用相册/保存图片')),
+    });
+  });
+}
+
 export function requestWechatProfile(): Promise<{ nickname: string; avatarUrl?: string }> {
   const runtime = getWxRuntime();
   if (!runtime?.getUserProfile) {
@@ -99,6 +115,7 @@ export function chooseAndUploadWechatAvatar(): Promise<{ fileID: string; preview
 export async function chooseCompressedWechatImage(): Promise<{ filePath: string; previewUrl: string }> {
   const runtime = getWxRuntime();
   if (!runtime?.chooseMedia) throw new Error('当前微信基础库不支持选择图片');
+  await requireWechatPrivacy();
   const filePath = await new Promise<string>((resolve, reject) => {
     runtime.chooseMedia!({
       count: 1,
@@ -150,6 +167,7 @@ export async function chooseAndUploadWechatImage(folder: string): Promise<{ file
   if (!runtime.cloud?.uploadFile) {
     throw new Error('当前云环境不支持图片上传');
   }
+  await requireWechatPrivacy();
 
   const filePath = await new Promise<string>((resolve, reject) => {
     runtime.chooseMedia!({
