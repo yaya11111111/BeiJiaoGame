@@ -1,6 +1,6 @@
-# 《知行谜站》后端接口契约 v3.11
+# 《知行谜站》后端接口契约 v3.12
 
-负责人：C　｜　状态：**2026-11-26 v3.10 修复房间选关列表缺号（有代码改动，E 无需再补关）**　｜　调用方：D（关卡模块）、E（外层页面）
+负责人：C　｜　状态：**2026-11-26 v3.12 补 `routeBook` 事件白名单（兼容 D/E 线路拼图双人同步）**　｜　调用方：D（关卡模块）、E（外层页面）
 
 > 这份文件是 D 和 E 的开工依据。**接口名、字段名一旦改动，必须在这里先改并通知 D、E**，不要只在代码里改。
 >
@@ -694,8 +694,8 @@ npm run build            # 等价于 tsc -p tsconfig.json
 #### `event.publish`
 把动作广播给房间里另一视角。
 - 入参：`{ code, type, payload, levelId }`
-  - `type`：**v3.11 起是白名单**，只收 9 种：
-    `train` / `pickup` / `use` / `reveal` / `scene` / `result` / `start` / `close` / `leave`。
+  - `type`：**v3.11 起是白名单**，只收 10 种：
+    `train` / `pickup` / `use` / `reveal` / `scene` / `routeBook` / `result` / `start` / `close` / `leave`。
     其它字符串（包括 `chat`、`clue`、`hint`）一律 **3001**。
     当前版本没有游戏内文字聊天入口，服务端不接收任意文本事件。
   - `payload`：**键也要白名单**，按 type 逐项校验（多一个字段就是 3001）：
@@ -707,10 +707,23 @@ npm run build            # 等价于 tsc -p tsconfig.json
     | `use` | `nodeId` / `consumed` / `produced` / `levelId` / `runId` |
     | `reveal` | `nodeId` / `levelId` / `runId` |
     | `scene` | `viewId` / `sceneId` / `levelId` / `runId` |
+    | `routeBook` | `viewId` / `fragments` / `collected` / `assembled` / `active` / `levelId` / `runId`；取值约束见下 |
     | `result` | `status` / `elapsedSec` / `failureReason` / `levelId` / `runId` |
     | `start` / `close` / `leave` | `levelId` / `runId` |
 
-    另：整个 payload 序列化后 ≤ 16KB，超出 → 3001。现有客户端 `LevelSync.ts` 发的结构已经与之对齐，不用改。
+    `routeBook`（v3.12，L04/L06/L07 线路拼图双人共享）字段取值：
+
+    | 键 | 约束 |
+    |---|---|
+    | `viewId` | `'A'` 或 `'B'` |
+    | `fragments` | 数组，≤3 项，每项必须是 `route_fragment_1/2/3` |
+    | `collected` | 可选，数组，≤3 项，元素同上 |
+    | `assembled` | 只能是 `0` / `2` / `3` |
+    | `active` | boolean，拼图面板是否打开 |
+
+    任一不满足 → **3001**。该事件只影响双人共享残片与拼合进度，**不参与判题**，服务端只做结构校验后原样广播。
+
+    另：整个 payload 序列化后 ≤ 16KB，超出 → 3001。现有客户端 `LevelSync.ts` / `LevelView.ts` 发出的结构已经与之对齐，不用改。
   - `levelId`：**必传**且必须在 `LEVEL_ORDER` 里，否则 3001；**并且必须等于 `payload.levelId`**，
     两者不一致 → 3001（以前服务端两份都存，不一致时按关过滤会串关）
   - `close` 是卸载时的收尾事件，**允许**在房间已切回 `waiting` 后迟到；其余类型要求房间处于 `playing` 且 `levelId` 是当前关，否则 3001
@@ -1234,6 +1247,7 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | v3.9 | 2026-11-20 | **双人榜改「一队一条」**（E 反馈：双人榜只能显示一个人，且 E 只能在展示层去重兜底）：① `scores` 双人记录从一人一条改为**按 `pairKey` 聚合**，`_id = duo_<sha256(pairKey+levelId) 前 32 位>`，成员写 `openids`，`openid` 空串、不再写 `partnerOpenid`；② `rank.level` 每行新增 **`players: [{nickname,avatarUrl,isMe}]`**，`total`/`rank`/`mine` 改**队伍口径**；平级 `nickname`/`avatarUrl` 保留兼容（取 `players[0]`，保证非空）；③ 双人 `mine` 改为「我参与过的最快队记录」，`rankOf()` 与榜单查询共用 `boardFilter()` 保证名次一致；④ 双人榜带 `openids: _.exists(true)`，v3.8 旧记录自动过滤，**无需清库**；⑤ `level.submit` 双人分支只写一条队记录（原来每人写一条），返回体形状不变；⑥ 新增索引 `scores(openids+levelId+mode+timeMs)`；⑦ 自测补到 **79 条零失败**（新增双人队粒度 / 换搭档另起记录 / `players` 形状共 20 条） |
 | v3.10 | 2026-11-26 | **修复房间「本局关卡」列表缺号/跳关**（E 已删掉客户端补全去重，要求后端保证）：① `playableLevelIds` 改为按 `max(最远到达, 最远通关+1)` 补前缀，**保证是 LEVEL_ORDER 的连续前缀、无重复**（现场 `0 1 2 3 4 6` 的成因是 L05 从没有 `progress` 行、L06 却有 unlocked 行）；② 列表**只保留 `levels` 里真实存在的关**（查询异常跳过过滤，不清空）；③ **快照 `levelId` 必在列表内**，不在则收敛到最后一关并落库（`room.sync` 顺手纠正）；④ `room.create` 把请求关卡**收敛到建房者自己可玩的最后一关**（以前能直接开 L10，进去提交一次就留下超前进度）；⑤ `level.submit` 结算后**服务端自动补写下一关 `unlocked`**（双人补双方，只增不减），不再依赖客户端 `progress.save`（客户端一直没接）；⑥ `LEVEL_ORDER` 收归 `shared/rules.ts` 一份，`level.ts` 与 `room.ts` 共用；⑦ `timeLimitSec` 由 `build-seed.js` 搬进种子，兜底表按客户端对齐（L01 480 / L02 600 / … / L10 3600）；⑧ 新增 `admin.repairProgress`（默认 dryRun，只增不减，补历史缺行、只报告重复行） |
 | v3.11 | 2026-11-27 | **用户生成内容合规（为了过微信审核）**：① 昵称写入前必过 `security.msgSecCheck v2`（`shared/contentSecurity.ts`），**fail-closed**，违规 3002、服务不可用 5001；老用户登录时补审，违规老昵称换成 `交大同学XXXX`；② 头像改为「隔离区 + 服务端转存」：`media.prepareUpload` 签票据 → 客户端传 `quarantine/` → `media.auditImage` 服务端 `imgSecCheck` + 转存 `avatars/`，`auth.updateProfile` 只接受审过的 `cloud://` fileID，否则 3004；③ 新增 `media.prepareFeedbackUpload` / `media.completeFeedbackUpload`，反馈截图走票据 + 转存私有 `feedback/`，`admin.feedback.list` 新增 `screenshotTempUrl`（10 分钟）；④ 新增 `media_audits` / `feedback_uploads` 两个集合与 `config.json`（openapi 权限）、云存储安全规则；⑤ `event.publish` 补 **type + payload 键双重白名单**（结 T4），`payload.levelId` 必须等于 `levelId`；⑥ `level.submit` 补**解锁校验**（结 T6，新错误码 **4004**）+ **双人房间校验**（2001/2004/3001）；⑦ `feedback.submit` 的 `context` 全字段白名单，`levelTitle` 改由服务端查库；⑧ 新错误码 3002 / 3003 / 3004 / 4004 / 5001；⑨ 自测补到 **167 条零失败**（新增 T6 / 房间校验 / 昵称审核 / 头像审核 / 反馈票据 / 事件白名单共 44 条） |
+| v3.12 | 2026-11-26 | **`event.publish` 兼容线路拼图同步事件 `routeBook`**（E/D 新前端 `LevelSync.ts` / `LevelView.ts` 已发，后端 v3.11 白名单会误报 3001）：① `ROOM_EVENT_TYPES` 加入 `routeBook`（白名单从 9 种变 10 种）；② payload 键白名单 `viewId / fragments / collected / assembled / active / levelId / runId`；③ 结构校验：`viewId ∈ {A,B}`、`fragments`/`collected` ≤3 项且只能是 `route_fragment_1/2/3`、`assembled ∈ {0,2,3}`、`active` 为 boolean，不满足报 3001；④ 该事件只做双人共享残片与拼合进度广播，**不参与判题**，无新错误码、无新集合 |
 
 ---
 
@@ -1248,7 +1262,7 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | T1 | A2 | `room.create` 不归一大小写，`room.setLevel` 会 `toUpperCase`，两个接口口径不一致 | 客户端传小写 `l01` 建房会失败，换关却成功 | 在 `room.create` 的 `requireString` 后同样 `toUpperCase` | P2 | 未修 |
 | T2 | A3 | `room.start` 越权报 3001，`room.setLevel` 越权报 2005 | 客户端没法用统一错误码判断"越权" | 统一为 `2005`（但要先确认 E 的 `cloudErrorText` 不需要特判） | P2 | 未修 |
 | T3 | A7 | 次数耗尽后第 N+1 次提交直接重开一局，没有失败冷却 | 玩家可以连点刷次数，容错次数形同虚设 | 加 `failedAt` + 冷却（例如 10 秒）或"退出重进才重开"，需 D 确认关卡节奏 | P1 | 未修 |
-| T4 | A5 | `event.publish` 不校验 `type` 白名单 | 脏类型事件会占 `seq`、被对端丢弃，排查困难 | 按 `join/clue/pickup/submit/chat/hint/result/metric` 加白名单，非法报 3001 | P2 | **v3.11 已修**：type + payload 键**双重**白名单，实际白名单以客户端真实发出的 `train/pickup/use/reveal/scene/result/start/close/leave` 为准 |
+| T4 | A5 | `event.publish` 不校验 `type` 白名单 | 脏类型事件会占 `seq`、被对端丢弃，排查困难 | 按客户端真实发出的事件加白名单，非法报 3001 | P2 | **v3.11 已修**：type + payload 键**双重**白名单；v3.12 随前端补入 `routeBook`，现为 `train/pickup/use/reveal/scene/routeBook/result/start/close/leave` |
 | T5 | A6 | `event.pull` 的 `sinceSeq` 非数字静默按 0，会把整局历史重放 | 客户端漏传参数 → 画面重放上一局操作 | 与 `room.sync` 统一为非法报 3001（需 E 确认没有地方依赖这个宽容） | P1 | 未修 |
 | T6 | A8 | **`level.submit` 不校验该关是否已解锁**，知道答案即可直通任意关 | 可绕过解锁链直接通关 L10；`unlocks` 也会一次性全开 | 提交前校验 `progress` 存在且 `status ∈ {unlocked, cleared}`，否则 3001 | **P0** | **v3.11 已修**：报 **4004**（不是 3001），口径与 `room.playableLevelIds` 完全一致（`max(最远到达, 最远通关+1)`），兼容「只有最远通关那关有记录」的老数据 |
 | T7 | A9 | 未开局就 `save.write` 时 `pairKey` 取自 `players`，房主离开后 `players` 只剩一人，键变了 | 该场景下存档读不回，违反 FR-15「房间关闭后仍可恢复」 | 在移除成员**之前**冻结 `sessionPlayers` | **P0** | **v3.8 已修**：`room.leave` 冻结 + `save.*` 首次调用兜底，两条顺序都覆盖 |
@@ -1256,7 +1270,7 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | T9 | 前端缺陷 2 | 双人同一局两端各调一次 `level.submit`，服务端没有按局防重 | 同一局重复上报：`clearSaveForRoom` 重复执行、`result` 事件可能重复；一局提交次数不可信 | 局级幂等键 `roomCode + startedAt` | P1 | **v3.8 已修**：`rooms.clearedRunAt` + 事务抢占，重复的一端返回 `duplicate: true` 且不写任何东西 |
 | T10 | 前端缺陷 1 | `level.submit` 不校验本关是否已超时，倒计时归零后再提交照样落 `cleared` | 一端已判超时失败、后端却记通关；双人两端结算结论不一致（BB-128 的根因之一） | 超时提交返回业务错误、不落 `cleared` | **P0** | **v3.8 已修**：限时关 `elapsedMs` 超上限报 **4003**。**是软校验**（依据客户端上报的用时，用服务端墙钟会误杀暂停过的玩家），挡不住改小 `elapsedMs` 的改包 |
 
-> **T6 仍是唯一没修的口子**（能跳过解锁直接通关），对应 `SUB-26`。
+> **T4 / T6 已在 v3.11 修复**（T6 对应 `SUB-26`，回归时改成「通过」）。
 > T7 对应 `SV-15`，T9 / T10 对应 `SUB-27` / `SUB-28`（前端 BB-128 / BB-129 在服务端的根因），
 > 三条都已在 v3.8 修复，**回归时把测试用例集里那 3 条改回「通过」**。
 > 每次改 `level.ts` / `save.ts` / `room.ts` 之后都要重新编译（`tsc -p tsconfig.json`）再部署。

@@ -20,7 +20,7 @@ import type { ApiContext, RoomDoc } from '../shared/types'
 /** 一次最多拉多少条。防止有人攒了一堆事件把单次返回撑爆 */
 const PULL_LIMIT = 200
 const ROOM_EVENT_TYPES = new Set([
-  'train', 'pickup', 'use', 'reveal', 'scene', 'result',
+  'train', 'pickup', 'use', 'reveal', 'scene', 'routeBook', 'result',
   'start', 'close', 'leave',
 ])
 const REPORT_TYPES = new Set(['level:enter', 'level:exit', 'level:finish'])
@@ -31,10 +31,23 @@ const EVENT_PAYLOAD_KEYS: Record<string, string[]> = {
   use: ['nodeId', 'consumed', 'produced', 'levelId', 'runId'],
   reveal: ['nodeId', 'levelId', 'runId'],
   scene: ['viewId', 'sceneId', 'levelId', 'runId'],
+  // 线路拼图（L04/L06/L07）：双人共享残片与拼合进度，是本轮新增的唯一事件类型。
+  // 字段固定为「谁 + 持有哪些残片 + 拼到几片 + 拼图面板是否打开」，
+  // 客户端 LevelView.sendRouteBook 发出的形状即此，不接受其它字段。
+  routeBook: ['viewId', 'fragments', 'collected', 'assembled', 'active', 'levelId', 'runId'],
   result: ['status', 'elapsedSec', 'failureReason', 'levelId', 'runId'],
   start: ['levelId', 'runId'],
   close: ['levelId', 'runId'],
   leave: ['levelId', 'runId'],
+}
+
+/** 线路残片只有三片，id 固定，拼合进度只可能是 0/2/3 */
+const ROUTE_FRAGMENT_RE = /^route_fragment_[123]$/
+const ROUTE_ASSEMBLED_VALUES = [0, 2, 3]
+
+function isRouteFragmentList(value: unknown, max: number): boolean {
+  if (!Array.isArray(value) || value.length > max) return false
+  return value.every((item) => typeof item === 'string' && ROUTE_FRAGMENT_RE.test(item))
 }
 
 /**
@@ -80,6 +93,19 @@ export async function publish(params: any, ctx: ApiContext) {
       || Object.keys(snapshot).some((key) => snapshotKeys.indexOf(key) < 0)
     ) {
       throw new ApiError({ ...ERROR.PARAM_INVALID, message: '列车状态快照格式不正确' })
+    }
+  }
+  if (type === 'routeBook') {
+    // 残片 id、拼合进度、面板开关都必须落在客户端定义的取值范围内。
+    // 这些字段只是双人共享进度，不参与判题，但仍然要挡掉畸形/超量数据，
+    // 免得一条脏事件让对面 mergeRouteBook 写出越界状态。
+    const valid = (payload.viewId === 'A' || payload.viewId === 'B')
+      && isRouteFragmentList(payload.fragments, 3)
+      && (payload.collected === undefined || isRouteFragmentList(payload.collected, 3))
+      && ROUTE_ASSEMBLED_VALUES.indexOf(payload.assembled) >= 0
+      && typeof payload.active === 'boolean'
+    if (!valid) {
+      throw new ApiError({ ...ERROR.PARAM_INVALID, message: '线路拼图事件格式不正确' })
     }
   }
 
