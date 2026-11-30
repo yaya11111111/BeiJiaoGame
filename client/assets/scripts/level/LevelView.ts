@@ -185,6 +185,8 @@ const STATUS_GAP = 6;
 
 /** 右上角那个圆形「切换视角」按钮的直径 */
 const SWITCH_BUTTON_SIZE = 96;
+/** 与微信右上角胶囊轻微重叠，保持角落布局紧凑。 */
+const SWITCH_BUTTON_TOP_OFFSET = 40;
 
 /** 左下角那个圆形「背包」按钮的直径。比切视角小一点 —— 它更靠边角 */
 const BAG_BUTTON_SIZE = 84;
@@ -2164,7 +2166,7 @@ export class LevelView extends Component {
       '切换视角',
       SWITCH_BUTTON_SIZE,
       w / 2 - inset.right - CORNER_MARGIN - SWITCH_BUTTON_SIZE / 2,
-      h / 2 - inset.top - CORNER_MARGIN - SWITCH_BUTTON_SIZE / 2,
+      h / 2 - inset.top - CORNER_MARGIN - SWITCH_BUTTON_SIZE / 2 - SWITCH_BUTTON_TOP_OFFSET,
       () => this.onSwitchViewClick(),
     );
 

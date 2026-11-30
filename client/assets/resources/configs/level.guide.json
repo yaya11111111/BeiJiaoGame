@@ -86,10 +86,10 @@
         {
           "nodeId": "hs_b_register",
           "rect": [
-            1203,
-            686,
-            58,
-            93
+            1183,
+            689,
+            98,
+            145
           ],
           "action": "submit"
         }
