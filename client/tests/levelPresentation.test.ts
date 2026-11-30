@@ -12,6 +12,7 @@ import { TrainRuntime } from '../assets/scripts/level/TrainRuntime';
 import * as dialoguePortrait from '../assets/scripts/common/DialoguePortrait';
 import * as routeFragments from '../assets/scripts/level/RouteFragments';
 import * as localStore from '../assets/scripts/ui/LocalStore';
+import { GuideTutorial, GUIDE_EGG_TIP, GUIDE_OPENING_INSTRUCTION } from '../assets/scripts/level/GuideTutorial';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const configOf = (level: string) => parseLevelConfig(JSON.parse(readFileSync(resolve(here, `../assets/resources/configs/level.${level}.json`), 'utf8')));
@@ -24,7 +25,8 @@ function harness(richTextAvailable = false) {
   class UIOpacity { opacity = 255; }
   class Mask { static Type = { GRAPHICS_RECT: 0, GRAPHICS_ELLIPSE: 1 }; enabled = true; }
   class Sprite { static SizeMode = { CUSTOM: 0 }; }
-  class Graphics { rect() {} roundRect() {} clear() {} fill() {} stroke() {} }
+  class Graphics { rect() {} roundRect() {} clear() {} fill() {} stroke() {} moveTo() {} lineTo() {} }
+  class ScrollView {}
   class Label { static Overflow = { SHRINK: 0, CLAMP: 1 }; static HorizontalAlign = { LEFT: 0, CENTER: 1 }; static VerticalAlign = { TOP: 0, CENTER: 1 }; }
   class ImageAsset {
     refs = 0;
@@ -81,7 +83,7 @@ function harness(richTextAvailable = false) {
     node.addComponent(UITransform).setContentSize(w, h); return node;
   };
   const cc = {
-    Node, UITransform, UIOpacity, Sprite, SpriteFrame, ImageAsset, Graphics, Label, Mask, Vec3, Color: class {},
+    Node, UITransform, UIOpacity, Sprite, SpriteFrame, ImageAsset, Graphics, Label, Mask, ScrollView, Vec3, Color: class {},
     ...(richTextAvailable ? { RichText: class {} } : {}),
     resources: { load: (key: string, _type: any, _progress: any, done: (err: Error | null, asset: any) => void) => loads.push({ key, done }) },
     Component: class { node = new Node('level'); },
@@ -93,7 +95,7 @@ function harness(richTextAvailable = false) {
     CORNER_MARGIN:20, CORNER_BUTTON_H:44, CORNER_GAP:8,
     cornerY:(height:number,insets:any,slot:number)=>-height/2+insets.bottom+20+22+slot*52,
     uiNode, COLOR: { buttonEdge: { r: 0, g: 0, b: 0 }, button: {}, chosen: {}, text: {}, textDim: {} }, addLabel: (parent: Node, name: string, text: string, size: number) => { const label = uiNode(name, parent).addComponent(Label); label.string = text; label.fontSize = size; return label; },
-    makePanel() {}, makeButton(parent: Node, name: string, _text: string, w: number, h: number, x: number, y: number, callback: () => void) {
+    makePanel(parent: Node, name: string, w: number, h: number) { const node = uiNode(name, parent, w, h); node.addComponent(Graphics); return node; }, makeButton(parent: Node, name: string, _text: string, w: number, h: number, x: number, y: number, callback: () => void) {
       const node = uiNode(name, parent, w, h); node.setPosition(x, y); node.addComponent(Graphics);
       uiNode('text', node).addComponent(Label); node.on(Node.EventType.TOUCH_END, callback); return node;
     },
@@ -111,6 +113,9 @@ function harness(richTextAvailable = false) {
         loads.push({ key, done: (_err, asset) => resolve(asset ? asset instanceof SpriteFrame ? { frame: asset } : { image: asset } : null) });
       }) };
       if (id === './RouteFragments') return routeFragments;
+      if (id === './GuideTutorial') return { GuideTutorial, GUIDE_EGG_TIP, GUIDE_OPENING_INSTRUCTION };
+      if (id === './GuideTutorialView') return { GuideTutorialView: load('GuideTutorialView') };
+      if (id === './HintHistoryView') return { HintHistoryView: load('HintHistoryView') };
       if (id === '../ui/LocalStore') return localStore;
       if (id === './RoutePuzzleView') return { RoutePuzzleView: load('RoutePuzzleView') };
       if (id === '../common/DialoguePortrait') return dialoguePortrait;
@@ -134,6 +139,162 @@ function harness(richTextAvailable = false) {
   };
   return { load, Node, UITransform, UIOpacity, SpriteFrame, ImageAsset, Label, Mask, loads, animations, complete, viewFor };
 }
+
+describe('关卡引导与提示回看', () => {
+  it('每次刷新都把对话放在高亮层上方，关闭对话后指引仍正常显示', () => {
+    const h = harness(); const config = configOf('guide');
+    const view = h.viewFor(new LevelRuntime(config, { mode: 'solo' }), config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorial.finishOpening();
+    view.dialogNode = new h.Node('dialog'); view.node.addChild(view.dialogNode);
+    const Tutorial = h.load('GuideTutorialView');
+    view.guideTutorialView = new Tutorial(view.node);
+    for (let n = 0; n < 2; n++) {
+      view.refreshGuideTutorial();
+      expect(view.node.children.indexOf(view.dialogNode)).toBeGreaterThan(view.node.children.indexOf(view.guideTutorialView.node));
+    }
+    view.dialogNode.active = false;
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.node.active).toBe(true);
+    expect(view.guideTutorial.step('A').target).toBe('hs_a_notice');
+  });
+
+  it('先标亮开场任务句，拖动不跳步，点击对话结束后才指向海报', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.richDialogue = true;
+    view.lineLabel = { string: '', fontColor: null };
+    view.dialogNode = new h.Node('dialog');
+    view.dialogNode.addComponent(h.UITransform).setContentSize(800, 180);
+    view.guideTutorialView = { render: vi.fn(), hide: vi.fn() };
+    runtime.on('line:shown', ({ text }) => view.showLine(text));
+    view.showLine(config.openingText);
+    expect(view.lineLabel.string).toContain(`<color=#FFDF74><b>${GUIDE_OPENING_INSTRUCTION}</b></color>`);
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render.mock.lastCall[0].target).toBe('dialog');
+    view.dialogDragY = 100; view.dialogDragDistance = 20;
+    view.endDialogDrag({ getUILocation: () => ({ y: 100 }) });
+    expect(view.guideTutorial.step('A').target).toBe('dialog');
+    view.dialogDragY = 100; view.dialogDragDistance = 0;
+    view.endDialogDrag({ getUILocation: () => ({ y: 100 }) });
+    expect(view.dialogNode.active).toBe(false);
+    expect(view.guideTutorialView.render.mock.lastCall[0].target).toBe('hs_a_notice');
+    expect(runtime.getState().hintsRemaining).toBe(3);
+  });
+
+  it('彩蛋引导可以用按钮跳过，找到彩蛋也会正常继续登记', () => {
+    const h = harness(); const Tutorial = h.load('GuideTutorialView');
+    const guide = new GuideTutorial('duo', 'B');
+    guide.finishOpening(); guide.recordHotspot('hs_b_terminal', 'B');
+    const display = new Tutorial(new h.Node(), () => guide.skipEgg());
+    display.render(guide.step('B'), null, { width: 1280, height: 720 }, { top: 0, bottom: 0, left: 0, right: 0 });
+    const skip = display.node.getChildByName('skipEgg');
+    expect(skip.active).toBe(true);
+    skip.emit(h.Node.EventType.TOUCH_END);
+    expect(guide.step('B').target).toBe('hs_b_register');
+    display.render(guide.step('B'), null, { width: 1280, height: 720 }, { top: 0, bottom: 0, left: 0, right: 0 });
+    expect(skip.active).toBe(false);
+  });
+
+  it('箭头展示不接管触摸；探索其他热点不推进，点当前目标才推进', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorial.finishOpening();
+    const Tutorial = h.load('GuideTutorialView');
+    view.guideTutorialView = new Tutorial(view.node);
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.node.active).toBe(true);
+    expect(view.guideTutorialView.node.listeners.size).toBe(0);
+    expect(view.guideTutorialView.node.children.filter((node: any) => node.name !== 'skipEgg').every((node: any) => node.listeners.size === 0)).toBe(true);
+    expect(view.guideTutorialView.node.getChildByName('skipEgg').active).toBe(false);
+    view.onSwitchViewClick();
+    view.onHotspotClick('hs_b_window');
+    expect(runtime.getStatus()).toBe('playing');
+    expect(view.guideTutorial.step('B').target).toBe('switch');
+    view.onSwitchViewClick();
+    view.onHotspotClick('hs_a_notice');
+    expect(view.guideTutorial.step('A').target).toBe('switch');
+    view.onSwitchViewClick();
+    view.onHotspotClick('hs_b_terminal');
+    expect(view.guideTutorial.step('B').target).toBe('hs_b_window');
+    view.guideTutorial.skipEgg();
+    expect(view.guideTutorial.step('B').target).toBe('hs_b_register');
+    expect(runtime.getState().hintsRemaining).toBe(3);
+    view.autoHintsEnabled = false;
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.node.active).toBe(false);
+  });
+
+  it('特写或表单打开时隐藏箭头，关闭后恢复当前步骤', () => {
+    const h = harness(); const config = configOf('guide');
+    const view = h.viewFor(new LevelRuntime(config, { mode: 'solo' }), config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorialView = { render: vi.fn(), hide: vi.fn() };
+    view.detailPopup = { isOpen: () => true };
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render).not.toHaveBeenCalled();
+    view.detailPopup = { isOpen: () => false };
+    view.formPanel = { node: { active: true } };
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render).not.toHaveBeenCalled();
+    view.formPanel.node.active = false;
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render).toHaveBeenCalledOnce();
+  });
+
+  it('短按解锁，长按回看；松手不额外解锁，反复回看不扣次数', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const touch = { getUILocation: () => ({ x: 10, y: 20 }) };
+      view.onHintPressStart(touch); clock.mockReturnValue(1100); view.onHintRelease();
+      expect(runtime.getState().hintsRemaining).toBe(2);
+      view.onHintPressStart(touch); clock.mockReturnValue(1700); view.update(0);
+      expect(view.hintHistory.isOpen()).toBe(true);
+      expect(runtime.getState().hintsRemaining).toBe(2);
+      view.onHintRelease();
+      expect(runtime.getState().hintsRemaining).toBe(2);
+      view.hintHistory.close();
+      view.onHintPressStart(touch); clock.mockReturnValue(2300); view.onHintRelease();
+      expect(view.hintHistory.isOpen()).toBe(true);
+      expect(runtime.getState().hints).toEqual([config.hints[0]]);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('没有已解锁提示时展示空状态；取消长按不消耗提示', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    view.openHintHistory();
+    const content = view.hintHistory.node.getChildByName('card').getChildByName('viewport').getChildByName('content');
+    expect(view.hintHistory.node.getChildByName('card').getChildByName('note')).toBeNull();
+    expect(content.children[0].getComponent(h.Label).string).toContain('还没有解锁提示');
+    expect(runtime.getState().hintsRemaining).toBe(3);
+    view.hintHistory.close();
+    view.onHintPressStart({ getUILocation: () => ({ x: 0, y: 0 }) });
+    view.cancelHintPress(); view.onHintRelease();
+    expect(runtime.getState().hintsRemaining).toBe(3);
+  });
+
+  it('提示用完仍可回看全部内容，回看期间不自动解锁提示', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    runtime.requestHint(); view.openHintHistory(); view.update(90);
+    expect(runtime.getState().hintsRemaining).toBe(2);
+    view.hintHistory.close(); runtime.requestHint(); runtime.requestHint();
+    view.openHintHistory();
+    expect(view.hintHistory.isOpen()).toBe(true);
+    expect(runtime.getState().hints).toEqual(config.hints);
+    expect(runtime.getState().hintsRemaining).toBe(0);
+  });
+});
 
 function overlayRuntime() {
   return new LevelRuntime(configOf('04'), { mode: 'solo', initialView: 'B', restore: {

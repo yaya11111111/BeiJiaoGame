@@ -64,6 +64,9 @@ import { UsePanelView } from './UsePanelView';
 import { INVENTORY_PANEL_W, InventoryPanelView } from './InventoryPanelView';
 import { ItemNoticeView } from './ItemNoticeView';
 import { RoutePuzzleView } from './RoutePuzzleView';
+import { GuideTutorial, GUIDE_OPENING_INSTRUCTION } from './GuideTutorial';
+import { GuideTutorialView } from './GuideTutorialView';
+import { HintHistoryView } from './HintHistoryView';
 import { collectRouteFragment, completeRoutePuzzle, readRouteBook, mergeRouteBook, ROUTE_FRAGMENTS } from './RouteFragments';
 import { createKeyValueStore } from '../ui/LocalStore';
 import type { KeyValueStore } from '../ui/LocalStore';
@@ -330,7 +333,13 @@ export class LevelView extends Component {
   private dialogDragY: number | null = null;
   private dialogDragDistance = 0;
   private hintButton: Node | null = null;
+  private hintHistory: HintHistoryView | null = null;
+  private hintPressStartedAt: number | null = null;
+  private hintPressOrigin: { x: number; y: number } | null = null;
+  private hintLongPressHandled = false;
   private switchButton: Node | null = null;
+  private guideTutorial: GuideTutorial | null = null;
+  private guideTutorialView: GuideTutorialView | null = null;
   /**
    * 左下角的「返回」。**只在当前场景配了 backScene 时才出现**（第 2 关的左右岔路图）。
    * 位置是界面定的固定按钮 —— 不占原图坐标，A/B 不用为它量位置。
@@ -456,13 +465,19 @@ export class LevelView extends Component {
   }
 
   update(dt: number): void {
+    if (this.hintPressStartedAt !== null && Date.now() - this.hintPressStartedAt >= 550) {
+      this.hintPressStartedAt = null;
+      this.hintLongPressHandled = true;
+      this.openHintHistory();
+    }
     // 核心不起定时器，时间由这里推进 —— 否则单测就得等真实时间
     this.runtime?.tick(dt, this.autoHintsEnabled && !this.detailPopup?.isOpen() &&
-      !this.stampAnimNode && !this.routePuzzle?.isOpen() && this.dialogDragY === null);
+      !this.stampAnimNode && !this.routePuzzle?.isOpen() && !this.hintHistory?.isOpen() && this.dialogDragY === null);
     this.sync?.tick(dt, this.isAwaitingResult());
     const train = this.runtime?.getTrainModel();
     if (train && this.runtime) this.trainView?.render(train, this.runtime.getCurrentView(), this.runtime.canInteract());
     if (this.itemNotice?.remainingSec()) this.itemNotice.update(dt, this.box.width, this.box.height, this.insets());
+    this.refreshGuideTutorial();
   }
 
   onDestroy(): void {
@@ -621,6 +636,12 @@ export class LevelView extends Component {
       seed: this.roomCode || `${this.levelId}:${Date.now()}`,
     });
     this.collectDetailKeys(config);
+    if (config.levelId === 'GUIDE') {
+      this.guideTutorial = new GuideTutorial(this.playMode, this.initialView);
+      this.guideTutorialView = new GuideTutorialView(this.node, () => {
+        this.guideTutorial?.skipEgg(); this.refreshGuideTutorial();
+      });
+    }
 
     // 双人同步：本地操作广播出去、对面的操作拉回来应用。
     // **单人（或没拿到房间码 / 离线）时 sync 是 null** —— 那样 `sync:out` 没人收，
@@ -682,6 +703,7 @@ export class LevelView extends Component {
       this.runtime.on('hotspot:used', (event) => this.onHotspotUsed(event)),
       // 彩蛋是**每个玩家自己**的发现，不走 sync:out；发现瞬间就交给外层上报
       this.runtime.on('egg:found', (egg) => {
+        this.guideTutorial?.recordEggFound(egg.eggId);
         this.playEggOverlay(egg);
         try {
           this.onEggFound?.(egg);
@@ -797,6 +819,8 @@ export class LevelView extends Component {
     const sceneKey = this.sceneKeyOf(state);
     const viewChanged = sceneKey !== this.renderedSceneKey;
     if (state.status !== 'playing' || state.awaitingResult || viewChanged) {
+      this.cancelHintPress();
+      this.hintHistory?.close();
       this.pendingFormNodeId = null; this.lastInputKey = '';
       this.closeUsePanel();
       this.closeCodeGate();
@@ -2100,6 +2124,50 @@ export class LevelView extends Component {
     return safeInsets(this.box.width, this.box.height);
   }
 
+  private refreshGuideTutorial(): void {
+    const guide = this.guideTutorial;
+    const display = this.guideTutorialView;
+    const runtime = this.runtime;
+    if (!guide || !display || !runtime) return;
+    // 提前切视角或点空白不会跳过第一步；说明被收起后仍可点对话继续。
+    if (this.autoHintsEnabled && guide.isOpening() && !this.dialogNode?.active && runtime.canInteract()
+      && this.dialogNode && !this.detailPopup?.isOpen() && !this.hintHistory?.isOpen()) {
+      runtime.say(this.config?.openingText ?? GUIDE_OPENING_INSTRUCTION);
+    }
+    // 查看特写或填写表单时让出画面；关闭后继续指向当前目标。
+    const visible = this.autoHintsEnabled && runtime.canInteract() && !this.isAwaitingResult()
+      && !this.detailPopup?.isOpen() && !this.formPanel?.node.active && !this.overlay?.active && !this.hintHistory?.isOpen();
+    for (const eggId of runtime.getActiveEggIds()) guide.recordEggFound(eggId);
+    const step = guide.step(runtime.getCurrentView());
+    const switchLabel = this.switchButton?.getChildByName('text')?.getComponent(Label);
+    if (switchLabel) {
+      switchLabel.isBold = visible && step.target === 'switch';
+      switchLabel.color = switchLabel.isBold ? new Color(255, 235, 147) : COLOR.text;
+    }
+    if (!visible) { display.hide(); return; }
+    let rect: LocalRect | null = null;
+    if (step.target === 'dialog' && this.dialogNode?.active) {
+      const node = this.dialogNode;
+      const size = node.getComponent(UITransform)!;
+      rect = { x: node.position.x - size.width / 2, y: node.position.y - size.height / 2,
+        w: size.width, h: size.height };
+    } else if (step.target === 'switch' && this.switchButton?.active) {
+      const node = this.switchButton;
+      const size = node.getComponent(UITransform)!;
+      rect = { x: node.position.x - size.width / 2, y: node.position.y - size.height / 2,
+        w: size.width, h: size.height };
+    } else if (step.target) {
+      const spot = this.hotspotConfigs.get(step.target);
+      if (spot) {
+        const mapped = mapRectIntoBox(spot.rect, this.originalSize, this.box);
+        rect = { ...mapped, x: mapped.x - this.box.width / 2, y: mapped.y - this.box.height / 2 };
+      }
+    }
+    display.render(step, rect, this.box, this.insets());
+    // 指引描边属于场景层；对话必须在它上方，避免颜色和箭头盖住正文。
+    if (this.dialogNode?.active) this.dialogNode.setSiblingIndex(this.node.children.length - 1);
+  }
+
   /**
    * 界面骨架。
    *
@@ -2156,8 +2224,16 @@ export class LevelView extends Component {
       CORNER_BUTTON_H,
       leftX + CORNER_COLUMN_W / 2,
       topY - STATUS_LINE_H - STATUS_GAP - CORNER_BUTTON_H / 2,
-      () => this.onHintClick(),
+      () => this.onHintRelease(),
     );
+    this.hintButton.on(Node.EventType.TOUCH_START, (event: EventTouch) => this.onHintPressStart(event), this);
+    this.hintButton.on(Node.EventType.TOUCH_MOVE, (event: EventTouch) => {
+      const point = event.getUILocation();
+      if (this.hintPressOrigin && Math.hypot(point.x - this.hintPressOrigin.x, point.y - this.hintPressOrigin.y) > 14) {
+        this.cancelHintPress();
+      }
+    }, this);
+    this.hintButton.on(Node.EventType.TOUCH_CANCEL, () => this.cancelHintPress(), this);
 
     // 右上角：圆形「切换视角」。不写 A / B —— 那是内部标识，玩家从画面就能分辨视角
     this.switchButton = makeCircleButton(
@@ -2549,6 +2625,10 @@ export class LevelView extends Component {
     if (!this.lineLabel) return;
     const arranged = layoutDialogueText(text);
     this.lineLabel.string = this.richDialogue ? formatDialogueText(arranged) : arranged;
+    if (this.richDialogue && this.guideTutorial?.isOpening()) {
+      this.lineLabel.string = this.lineLabel.string.replace(GUIDE_OPENING_INSTRUCTION,
+        `<color=#FFDF74><b>${GUIDE_OPENING_INSTRUCTION}</b></color>`);
+    }
     if (color) this.setDialogueColor(color);
     if (this.dialogNode) this.dialogNode.active = text.length > 0;
     this.dialoguePortraits?.render(arranged, this.runtime?.getCurrentView() ?? this.initialView);
@@ -2608,7 +2688,14 @@ export class LevelView extends Component {
     // 快速拖动在模拟器中可能只有起点和终点，最后一段位移也要计入滚动。
     const deltaY = event.getUILocation().y - this.dialogDragY;
     this.dialogDragY = null;
-    if ((this.levelId === 'L08' || this.levelId === 'L09') && this.dialogDragDistance + Math.abs(deltaY) < 8) {
+    if (this.autoHintsEnabled && this.guideTutorial?.isOpening()
+      && this.dialogDragDistance + Math.abs(deltaY) < 8) {
+      this.guideTutorial.finishOpening();
+      this.runtime?.say('');
+      this.refreshGuideTutorial();
+      return;
+    }
+    if ((this.levelId === 'GUIDE' || this.levelId === 'L08' || this.levelId === 'L09') && this.dialogDragDistance + Math.abs(deltaY) < 8) {
       this.runtime?.say(''); return;
     }
     this.scrollDialog(deltaY);
@@ -2725,6 +2812,7 @@ export class LevelView extends Component {
 
     const result = runtime.click(nodeId);
     if (result.ok) {
+      this.guideTutorial?.recordHotspot(nodeId, runtime.getCurrentView());
       // 点到「使用类」装置 → 按它的输入方式弹面板。
       // 弹哪个由运行时给（useInput），界面不猜
       // 点面板类关卡的提交热点 → 弹出关卡自己的输入面板
@@ -2807,6 +2895,38 @@ export class LevelView extends Component {
     this.flash('提示已经用完了。', COLOR.textDim);
   }
 
+  private onHintPressStart(event: EventTouch): void {
+    this.hintPressStartedAt = this.runtime?.canInteract() ? Date.now() : null;
+    this.hintPressOrigin = event.getUILocation();
+    this.hintLongPressHandled = false;
+  }
+
+  private cancelHintPress(): void {
+    this.hintPressStartedAt = null;
+    this.hintPressOrigin = null;
+    this.hintLongPressHandled = true;
+  }
+
+  private onHintRelease(): void {
+    // 松手先于下一帧时也按实际时长识别，避免长按恰好被当成短按。
+    const heldLong = this.hintPressStartedAt !== null && Date.now() - this.hintPressStartedAt >= 550;
+    this.hintPressStartedAt = null;
+    this.hintPressOrigin = null;
+    if (heldLong && !this.hintLongPressHandled) this.openHintHistory();
+    else if (!this.hintLongPressHandled) this.onHintClick();
+    this.hintLongPressHandled = false;
+  }
+
+  private openHintHistory(): void {
+    const runtime = this.runtime;
+    if (!runtime?.canInteract()) return;
+    this.closeLevelInput();
+    this.closeUsePanel();
+    this.closeCodeGate();
+    this.hintHistory ??= new HintHistoryView(this.node);
+    this.hintHistory.open(runtime.getState().hints, this.box.width, this.box.height);
+  }
+
   /**
    * 左下角「返回」：回到当前场景配的 backScene。
    *
@@ -2836,6 +2956,9 @@ export class LevelView extends Component {
    */
   private onRestartClick(): void {
     this.cardBacksVisible = false;
+    this.guideTutorial?.reset();
+    this.cancelHintPress();
+    this.hintHistory?.close();
     const runtime = this.runtime;
     if (!runtime) return;
 
