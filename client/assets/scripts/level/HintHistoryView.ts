@@ -44,7 +44,7 @@ export class HintHistoryView {
     content.setPosition(0, viewportH / 2);
     let usedHeight = 0;
     const rows = hints.length ? hints.map((hint, index) => `${index + 1}. ${hint}`)
-      : ['还没有解锁提示。\n短按“提示”获取下一条，长按可随时回看。'];
+      : ['还没有解锁提示。'];
     for (const text of rows) {
       const lines = text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / Math.floor(textWidth / 22))), 0);
       const rowHeight = lines * 30 + 20;

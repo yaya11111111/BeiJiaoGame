@@ -2,7 +2,7 @@
 import { Color, Graphics, Label, Mask, Node, Sprite, SpriteFrame, UITransform } from 'cc';
 import type { EventTouch } from 'cc';
 import type { Size } from '../common/Coord';
-import { addLabel, makeButton, uiNode, COLOR } from './UiKitView';
+import { addLabel, makeButton, setButtonFill, uiNode, COLOR } from './UiKitView';
 import { trainSceneLayout, TRAIN_MANUAL_PAGES, TRAIN_MANUAL_TURN_RECT, type TrainSafeInsets } from './TrainLayout';
 import { trainRoutePoints, type TrackPoint } from './TrainRoute';
 import type { TrainCommand, TrainModel } from './TrainRuntime';
@@ -141,7 +141,11 @@ export class TrainView {
         if (id === 'A') this.command('toggleA');
         if (id === 'C') this.command('toggleC');
       });
-      if (id === 'B' || id === 'D') button.off(Node.EventType.TOUCH_END);
+      if (id === 'B' || id === 'D') {
+        button.off(Node.EventType.TOUCH_START);
+        button.off(Node.EventType.TOUCH_END);
+        button.off(Node.EventType.TOUCH_CANCEL);
+      }
       this.lights.set(id, button);
     });
     this.label(this.controls, 'legend', 'A/C：道岔　 B/D：自动检测灯', 16, 274, 24, 0, panelH / 2 - 166);
@@ -237,9 +241,7 @@ export class TrainView {
       const label = node.getChildByName('text')!.getComponent(Label)!;
       label.string = `${id} ${blue ? '蓝' : '白'}${locked ? '·锁定' : ''}`;
       label.color = blue ? new Color(22, 79, 145) : new Color(55, 62, 70);
-      const g = node.getComponent(Graphics)!;
-      g.clear(); g.fillColor = locked ? new Color(157, 162, 170) : blue ? new Color(157, 210, 255) : new Color(244, 246, 249);
-      g.roundRect(-63, -22, 126, 44, 8); g.fill();
+      setButtonFill(node, locked ? new Color(157, 162, 170) : blue ? new Color(157, 210, 255) : new Color(244, 246, 249));
     }
     this.run.getChildByName('text')!.getComponent(Label)!.string = model.runLabel;
     this.paintAction(this.run, interactive && !model.running && model.phase !== 'ready' && model.phase !== 'done');
@@ -291,9 +293,7 @@ export class TrainView {
     this.newerLog.active = this.bLogPage > 0;
   }
   private paintAction(node: Node, enabled: boolean): void {
-    const g = node.getComponent(Graphics)!;
-    g.clear(); g.fillColor = enabled ? COLOR.button : COLOR.buttonAlt;
-    g.roundRect(-131, -21, 262, 42, 8); g.fill();
+    setButtonFill(node, enabled ? COLOR.button : COLOR.buttonAlt);
     node.getChildByName('text')!.getComponent(Label)!.color = enabled ? COLOR.text : COLOR.textDim;
     // 置灰按钮仍接收点击，让运行时解释缺少哪项条件；B/D 则完全没有触摸处理。
   }

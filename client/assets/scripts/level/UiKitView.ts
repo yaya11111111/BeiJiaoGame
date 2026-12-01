@@ -75,11 +75,51 @@ export const COLOR = {
   textDim: new Color(170, 180, 196, 255),
   success: new Color(120, 230, 150, 255),
   failed: new Color(240, 130, 130, 255),
-  button: new Color(58, 84, 128, 235),
+  button: new Color(60, 77, 97, 245),
+  buttonRim: new Color(132, 153, 174, 190),
   buttonEdge: new Color(130, 170, 220, 255),
-  buttonAlt: new Color(38, 54, 82, 235),
+  buttonAlt: new Color(40, 52, 68, 235),
   chosen: new Color(74, 132, 96, 245),
 };
+
+const buttonSkins = new WeakMap<Node, { setFill: (fill: Color) => void }>();
+
+/** 让动态按钮（列车道岔、运行状态）换色时仍保留阴影和按压反馈。 */
+export function setButtonFill(node: Node, fill: Color): void {
+  buttonSkins.get(node)?.setFill(fill);
+}
+
+/** 只缩绘制和文字，不缩触摸节点，边缘长按、松手时命中范围保持稳定。 */
+function skinButton(node: Node, width: number, height: number, initialFill: Color, circle = false): void {
+  const g = node.addComponent(Graphics);
+  const text = node.getChildByName('text')!;
+  let fill = initialFill;
+  let pressed = false;
+  const paint = () => {
+    const scale = pressed ? 0.96 : 1;
+    const w = width * scale, h = height * scale;
+    const y = pressed ? -1 : 0;
+    const shape = (offset: number) => {
+      if (circle) g.circle(0, y + offset, w / 2);
+      else g.roundRect(-w / 2, -h / 2 + y + offset, w, h, 8);
+    };
+    g.clear();
+    g.fillColor = new Color(16, 25, 38, pressed ? 60 : 110);
+    shape(pressed ? -1 : -3); g.fill();
+    g.fillColor = pressed
+      ? new Color(Math.min(255, fill.r + 18), Math.min(255, fill.g + 18), Math.min(255, fill.b + 18), fill.a)
+      : fill;
+    shape(0); g.fill();
+    g.strokeColor = COLOR.buttonRim; g.lineWidth = 1.5;
+    shape(0); g.stroke();
+    text.setScale(scale, scale, 1);
+  };
+  buttonSkins.set(node, { setFill: (value) => { fill = value; paint(); } });
+  node.on(Node.EventType.TOUCH_START, () => { pressed = true; paint(); }, node);
+  node.on(Node.EventType.TOUCH_END, () => { pressed = false; paint(); }, node);
+  node.on(Node.EventType.TOUCH_CANCEL, () => { pressed = false; paint(); }, node);
+  paint();
+}
 
 /**
  * 新建一个带 UITransform 的 UI 节点。
@@ -91,7 +131,7 @@ export function uiNode(name: string, parent: Node, w: number, h: number, ax: num
   const ut = node.addComponent(UITransform);
   ut.setAnchorPoint(ax, ay);
   ut.setContentSize(w, h);
-  node.parent = parent;
+  parent.addChild(node);
   return node;
 }
 
@@ -184,18 +224,7 @@ export class ButtonGrid {
 
   private makeButton(spec: ButtonSpec): Node {
     const node = uiNode('btn', this.node, this.buttonW, this.buttonH, 0.5, 0.5);
-    const g = node.addComponent(Graphics);
     const fill = spec.highlighted ? COLOR.chosen : COLOR.button;
-    const hw = this.buttonW / 2;
-    const hh = this.buttonH / 2;
-
-    g.fillColor = fill;
-    g.roundRect(-hw, -hh, this.buttonW, this.buttonH, 8);
-    g.fill();
-    g.strokeColor = COLOR.buttonEdge;
-    g.lineWidth = 2;
-    g.roundRect(-hw, -hh, this.buttonW, this.buttonH, 8);
-    g.stroke();
 
     // 按钮窄的时候把字缩小：中文一个字大约占一个字号宽，
     // 不缩的话长选项（「社团负责人」「辣椒炒肉」）会撑出按钮外面
@@ -204,6 +233,7 @@ export class ButtonGrid {
     label.node.getComponent(UITransform)!.setContentSize(this.buttonW - 16, this.buttonH - 8);
     label.enableWrapText = true;
     label.overflow = Label.Overflow.SHRINK;
+    skinButton(node, this.buttonW, this.buttonH, fill);
     node.on(Node.EventType.TOUCH_END, () => this.onPick(spec.key ?? spec.text), this);
     return node;
   }
@@ -228,20 +258,10 @@ export function makeButton(
   const node = uiNode(name, parent, w, h, 0.5, 0.5);
   node.setPosition(x, y, 0);
 
-  const g = node.addComponent(Graphics);
-  const hw = w / 2;
-  const hh = h / 2;
-  g.fillColor = highlighted ? COLOR.chosen : COLOR.button;
-  g.roundRect(-hw, -hh, w, h, 8);
-  g.fill();
-  g.strokeColor = COLOR.buttonEdge;
-  g.lineWidth = 2;
-  g.roundRect(-hw, -hh, w, h, 8);
-  g.stroke();
-
   const label = addLabel(node, 'text', text, 24, COLOR.text, 0.5, 0.5);
   label.node.getComponent(UITransform)!.setContentSize(w - 16, h - 8);
   label.overflow = Label.Overflow.SHRINK;
+  skinButton(node, w, h, highlighted ? COLOR.chosen : COLOR.button);
   node.on(Node.EventType.TOUCH_END, onClick, node);
   return node;
 }
@@ -264,16 +284,6 @@ export function makeCircleButton(
   const node = uiNode(name, parent, diameter, diameter, 0.5, 0.5);
   node.setPosition(x, y, 0);
 
-  const g = node.addComponent(Graphics);
-  const r = diameter / 2;
-  g.fillColor = COLOR.button;
-  g.circle(0, 0, r);
-  g.fill();
-  g.strokeColor = COLOR.buttonEdge;
-  g.lineWidth = 2;
-  g.circle(0, 0, r);
-  g.stroke();
-
   // 折行：4 个字（这块地方唯一会用的长度）拆成两行，每行 2 个
   const lines = text.length === 4 ? `${text.slice(0, 2)}\n${text.slice(2)}` : text;
   const rows = lines.split('\n').length;
@@ -283,7 +293,7 @@ export function makeCircleButton(
   const inner = diameter * 0.707 * 0.9;
   const fontSize = Math.max(13, Math.min(26, Math.floor(Math.min(inner / 2, inner / (1.3 * rows)))));
   addLabel(node, 'text', lines, fontSize, COLOR.text, 0.5, 0.5);
-
+  skinButton(node, diameter, diameter, COLOR.button, true);
   node.on(Node.EventType.TOUCH_END, onClick, node);
   return node;
 }

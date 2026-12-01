@@ -429,6 +429,8 @@ export class LevelView extends Component {
    * 一样得换背景。单场景视角的场景段是空串，等价于以前的「记视角」。
    */
   private renderedSceneKey: string | null = null;
+  /** 背景实际完成切换的场景；与正在请求的 renderedSceneKey 分开记录。 */
+  private displayedSceneKey: string | null = null;
 
   /**
    * 当前视角有没有真的美术图。
@@ -638,8 +640,9 @@ export class LevelView extends Component {
     this.collectDetailKeys(config);
     if (config.levelId === 'GUIDE') {
       this.guideTutorial = new GuideTutorial(this.playMode, this.initialView);
+      for (const eggId of this.runtime.getActiveEggIds()) this.guideTutorial.recordEggFound(eggId);
       this.guideTutorialView = new GuideTutorialView(this.node, () => {
-        this.guideTutorial?.skipEgg(); this.refreshGuideTutorial();
+        this.guideTutorial?.skipEgg(this.runtime?.getCurrentView()); this.refreshGuideTutorial();
       });
     }
 
@@ -703,7 +706,7 @@ export class LevelView extends Component {
       this.runtime.on('hotspot:used', (event) => this.onHotspotUsed(event)),
       // 彩蛋是**每个玩家自己**的发现，不走 sync:out；发现瞬间就交给外层上报
       this.runtime.on('egg:found', (egg) => {
-        this.guideTutorial?.recordEggFound(egg.eggId);
+        this.guideTutorial?.recordEggFound(egg.eggId, this.runtime?.getCurrentView());
         this.playEggOverlay(egg);
         try {
           this.onEggFound?.(egg);
@@ -1774,6 +1777,7 @@ export class LevelView extends Component {
       this.hasBackdrop = frame !== null;
 
       this.layoutBackground(frame, assetKey);
+      this.displayedSceneKey = sceneKey;
       // **必须取最新状态，不能用闭包里那份**：换图是异步的，回调可能比
       // 「切场景后马上说的那句话」还晚。用旧快照刷 HUD 的话，那份里 lastLine
       // 还是 null（goToScene 清掉了），会把刚显示出来的线索对话框又收起来 ——
@@ -2129,43 +2133,48 @@ export class LevelView extends Component {
     const display = this.guideTutorialView;
     const runtime = this.runtime;
     if (!guide || !display || !runtime) return;
+    const step = guide.step(runtime.getCurrentView());
     // 提前切视角或点空白不会跳过第一步；说明被收起后仍可点对话继续。
-    if (this.autoHintsEnabled && guide.isOpening() && !this.dialogNode?.active && runtime.canInteract()
+    if (this.autoHintsEnabled && guide.isOpening(runtime.getCurrentView()) && !this.dialogNode?.active && runtime.canInteract()
       && this.dialogNode && !this.detailPopup?.isOpen() && !this.hintHistory?.isOpen()) {
       runtime.say(this.config?.openingText ?? GUIDE_OPENING_INSTRUCTION);
     }
     // 查看特写或填写表单时让出画面；关闭后继续指向当前目标。
     const visible = this.autoHintsEnabled && runtime.canInteract() && !this.isAwaitingResult()
       && !this.detailPopup?.isOpen() && !this.formPanel?.node.active && !this.overlay?.active && !this.hintHistory?.isOpen();
-    for (const eggId of runtime.getActiveEggIds()) guide.recordEggFound(eggId);
-    const step = guide.step(runtime.getCurrentView());
+    // 切换视角的图片尚未返回时，不把新视角的箭头画在旧背景上。
+    const sceneReady = !this.bgNode || this.displayedSceneKey === this.sceneKeyOf(runtime.getState());
     const switchLabel = this.switchButton?.getChildByName('text')?.getComponent(Label);
     if (switchLabel) {
-      switchLabel.isBold = visible && step.target === 'switch';
+      switchLabel.isBold = visible && sceneReady && step.visible !== false && step.target === 'switch';
       switchLabel.color = switchLabel.isBold ? new Color(255, 235, 147) : COLOR.text;
     }
-    if (!visible) { display.hide(); return; }
+    if (!visible || !sceneReady || step.visible === false) { display.hide(); return; }
     let rect: LocalRect | null = null;
     if (step.target === 'dialog' && this.dialogNode?.active) {
       const node = this.dialogNode;
       const size = node.getComponent(UITransform)!;
       rect = { x: node.position.x - size.width / 2, y: node.position.y - size.height / 2,
         w: size.width, h: size.height };
-    } else if (step.target === 'switch' && this.switchButton?.active) {
-      const node = this.switchButton;
+    } else if ((step.target === 'switch' && this.switchButton?.active) || (step.target === 'hint' && this.hintButton?.active)) {
+      const node = (step.target === 'switch' ? this.switchButton : this.hintButton)!;
       const size = node.getComponent(UITransform)!;
       rect = { x: node.position.x - size.width / 2, y: node.position.y - size.height / 2,
         w: size.width, h: size.height };
     } else if (step.target) {
-      const spot = this.hotspotConfigs.get(step.target);
+      // 只允许当前视角真正可见的热点，不从跨视角总表取坐标。
+      const spot = runtime.getState().hotspots.find((hotspot) => hotspot.nodeId === step.target);
       if (spot) {
         const mapped = mapRectIntoBox(spot.rect, this.originalSize, this.box);
         rect = { ...mapped, x: mapped.x - this.box.width / 2, y: mapped.y - this.box.height / 2 };
       }
+      if (!rect) { display.hide(); return; }
     }
     display.render(step, rect, this.box, this.insets());
-    // 指引描边属于场景层；对话必须在它上方，避免颜色和箭头盖住正文。
-    if (this.dialogNode?.active) this.dialogNode.setSiblingIndex(this.node.children.length - 1);
+    // 指引属于场景层，背包按钮、展开面板和对话始终显示在它上方。
+    for (const hud of [this.inventoryButton, this.inventoryPanel?.node, this.dialogNode]) {
+      if (hud?.active) hud.setSiblingIndex(this.node.children.length - 1);
+    }
   }
 
   /**
@@ -2625,7 +2634,7 @@ export class LevelView extends Component {
     if (!this.lineLabel) return;
     const arranged = layoutDialogueText(text);
     this.lineLabel.string = this.richDialogue ? formatDialogueText(arranged) : arranged;
-    if (this.richDialogue && this.guideTutorial?.isOpening()) {
+    if (this.richDialogue && this.guideTutorial?.isOpening(this.runtime?.getCurrentView())) {
       this.lineLabel.string = this.lineLabel.string.replace(GUIDE_OPENING_INSTRUCTION,
         `<color=#FFDF74><b>${GUIDE_OPENING_INSTRUCTION}</b></color>`);
     }
@@ -2688,9 +2697,9 @@ export class LevelView extends Component {
     // 快速拖动在模拟器中可能只有起点和终点，最后一段位移也要计入滚动。
     const deltaY = event.getUILocation().y - this.dialogDragY;
     this.dialogDragY = null;
-    if (this.autoHintsEnabled && this.guideTutorial?.isOpening()
+    if (this.autoHintsEnabled && this.guideTutorial?.isOpening(this.runtime?.getCurrentView())
       && this.dialogDragDistance + Math.abs(deltaY) < 8) {
-      this.guideTutorial.finishOpening();
+      this.guideTutorial.finishOpening(this.runtime?.getCurrentView());
       this.runtime?.say('');
       this.refreshGuideTutorial();
       return;
@@ -2768,6 +2777,7 @@ export class LevelView extends Component {
   private onHotspotClick(nodeId: string): void {
     const runtime = this.runtime;
     if (!runtime?.canInteract()) return;
+    if (this.guideTutorial && this.bgNode && this.displayedSceneKey !== this.sceneKeyOf(runtime.getState())) return;
     const config = this.hotspotConfigs.get(nodeId);
     if (nodeId === 'hs_a_backs' && runtime.getCurrentScene() === 'cards') {
       this.cardBacksVisible = !this.cardBacksVisible;
@@ -2925,6 +2935,7 @@ export class LevelView extends Component {
     this.closeCodeGate();
     this.hintHistory ??= new HintHistoryView(this.node);
     this.hintHistory.open(runtime.getState().hints, this.box.width, this.box.height);
+    this.guideTutorial?.recordHintHistory(runtime.getCurrentView());
   }
 
   /**
@@ -2943,7 +2954,10 @@ export class LevelView extends Component {
   private onSwitchViewClick(): void {
     const runtime = this.runtime;
     if (!runtime) return;
-    runtime.switchView(runtime.getCurrentView() === 'A' ? 'B' : 'A');
+    const from = runtime.getCurrentView();
+    const to = from === 'A' ? 'B' : 'A';
+    if (runtime.switchView(to)) this.guideTutorial?.recordViewSwitch(from, to);
+    this.refreshGuideTutorial();
   }
 
   /**

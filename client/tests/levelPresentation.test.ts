@@ -21,11 +21,11 @@ const configOf = (level: string) => parseLevelConfig(JSON.parse(readFileSync(res
 // 手动推进 Tween 用于检查异步回调顺序，不模拟 GPU 渲染。
 function harness(richTextAvailable = false) {
   class Vec3 { constructor(public x = 0, public y = 0, public z = 0) {} }
-  class UITransform { width = 0; height = 0; setContentSize(w: number, h: number) { this.width = w; this.height = h; } }
+  class UITransform { width = 0; height = 0; setContentSize(w: number, h: number) { this.width = w; this.height = h; } setAnchorPoint() {} }
   class UIOpacity { opacity = 255; }
   class Mask { static Type = { GRAPHICS_RECT: 0, GRAPHICS_ELLIPSE: 1 }; enabled = true; }
   class Sprite { static SizeMode = { CUSTOM: 0 }; }
-  class Graphics { rect() {} roundRect() {} clear() {} fill() {} stroke() {} moveTo() {} lineTo() {} }
+  class Graphics { rect() {} roundRect() {} circle() {} clear() {} fill() {} stroke() {} moveTo() {} lineTo() {} }
   class ScrollView {}
   class Label { static Overflow = { SHRINK: 0, CLAMP: 1 }; static HorizontalAlign = { LEFT: 0, CENTER: 1 }; static VerticalAlign = { TOP: 0, CENTER: 1 }; }
   class ImageAsset {
@@ -83,7 +83,9 @@ function harness(richTextAvailable = false) {
     node.addComponent(UITransform).setContentSize(w, h); return node;
   };
   const cc = {
-    Node, UITransform, UIOpacity, Sprite, SpriteFrame, ImageAsset, Graphics, Label, Mask, ScrollView, Vec3, Color: class {},
+    Node, UITransform, UIOpacity, Sprite, SpriteFrame, ImageAsset, Graphics, Label, Mask, ScrollView, Vec3,
+    Color: class { constructor(public r = 0, public g = 0, public b = 0, public a = 255) {} },
+    Layers: { Enum: { UI_2D: 1 } }, sys: { getSafeAreaRect: () => ({ x: 0, y: 0, width: 1280, height: 720 }) },
     ...(richTextAvailable ? { RichText: class {} } : {}),
     resources: { load: (key: string, _type: any, _progress: any, done: (err: Error | null, asset: any) => void) => loads.push({ key, done }) },
     Component: class { node = new Node('level'); },
@@ -99,6 +101,7 @@ function harness(richTextAvailable = false) {
       const node = uiNode(name, parent, w, h); node.setPosition(x, y); node.addComponent(Graphics);
       uiNode('text', node).addComponent(Label); node.on(Node.EventType.TOUCH_END, callback); return node;
     },
+    setButtonFill(node: Node, fill: any) { node.getComponent(Graphics).fillColor = fill; },
     ButtonGrid: class { node: Node; constructor(parent: Node, name: string) { this.node = uiNode(name, parent); } render() {} },
   };
   const load = (name: string): any => {
@@ -125,7 +128,7 @@ function harness(richTextAvailable = false) {
       if (id === '../common/LevelConfig') return { levelConfigPath, parseLevelConfig };
       return {};
     }, exports);
-    return exports[name];
+    return name === 'UiKitView' ? exports : exports[name];
   };
   const viewFor = (runtime: LevelRuntime, config = configOf('04')) => {
     const View = load('LevelView'); const view = new View();
@@ -137,23 +140,187 @@ function harness(richTextAvailable = false) {
     runtime.on('state:changed', (state) => view.syncRevealOverlays(state, false));
     return view;
   };
-  return { load, Node, UITransform, UIOpacity, SpriteFrame, ImageAsset, Label, Mask, loads, animations, complete, viewFor };
+  return { load, Node, UITransform, UIOpacity, SpriteFrame, ImageAsset, Label, Graphics, Mask, loads, animations, complete, viewFor };
 }
 
+describe('共用按钮按压反馈', () => {
+  it.each(['rectangle', 'circle'])('%s 按下缩小视觉，触摸区域不变，松手只执行一次操作', (shape) => {
+    const h = harness(); const kit = h.load('UiKitView');
+    const root = new h.Node('root'); const clicked = vi.fn();
+    const button = shape === 'circle'
+      ? kit.makeCircleButton(root, 'button', '背包', 84, 100, 120, clicked)
+      : kit.makeButton(root, 'button', '提示 (3)', 132, 44, 100, 120, clicked);
+    const size = button.getComponent(h.UITransform);
+    const initialSize = { width: size.width, height: size.height };
+    const text = button.getChildByName('text');
+    button.emit(h.Node.EventType.TOUCH_START);
+    expect(text.scale.x).toBe(0.96);
+    expect(button.scale.x).toBe(1);
+    expect({ width: size.width, height: size.height }).toEqual(initialSize);
+    expect(button.position).toMatchObject({ x: 100, y: 120 });
+    expect(clicked).not.toHaveBeenCalled();
+    button.emit(h.Node.EventType.TOUCH_END);
+    expect(text.scale.x).toBe(1);
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+
+  it('取消触摸恢复外观且不触发点击，长按期间不会提前执行短按动作', () => {
+    const h = harness(); const kit = h.load('UiKitView'); const clicked = vi.fn();
+    const button = kit.makeButton(new h.Node(), 'hint', '提示 (3)', 132, 44, 0, 0, clicked);
+    button.emit(h.Node.EventType.TOUCH_START);
+    expect(clicked).not.toHaveBeenCalled();
+    button.emit(h.Node.EventType.TOUCH_CANCEL);
+    expect(button.getChildByName('text').scale.x).toBe(1);
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  it('选项选中态和列车状态换色不会被松手恢复成旧色', () => {
+    const h = harness(); const kit = h.load('UiKitView'); const picked = vi.fn();
+    const grid = new kit.ButtonGrid(new h.Node(), 'options', 2, 160, 48, 8, 8, picked);
+    grid.render([{ text: '已选选项', key: 'selected', highlighted: true }]);
+    const button = grid.node.children[0];
+    button.emit(h.Node.EventType.TOUCH_START);
+    button.emit(h.Node.EventType.TOUCH_END);
+    expect(picked).toHaveBeenCalledExactlyOnceWith('selected');
+    const graphics = button.getComponent(h.Graphics);
+    expect(graphics.fillColor).toEqual(kit.COLOR.chosen);
+    button.emit(h.Node.EventType.TOUCH_START);
+    kit.setButtonFill(button, kit.COLOR.buttonAlt);
+    button.emit(h.Node.EventType.TOUCH_CANCEL);
+    expect(graphics.fillColor).toEqual(kit.COLOR.buttonAlt);
+    expect(button.getChildByName('text').scale.x).toBe(1);
+  });
+});
+
 describe('关卡引导与提示回看', () => {
-  it('每次刷新都把对话放在高亮层上方，关闭对话后指引仍正常显示', () => {
+  it('完整 UI 流程保留 A 的提示和切换教学，B 步骤临时回 A 仅隐藏且不推进', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    view.guideTutorial = new GuideTutorial('solo', 'A'); view.guideTutorial.finishOpening('A');
+    let shown = false;
+    view.guideTutorialView = { render: vi.fn(() => { shown = true; }), hide: vi.fn(() => { shown = false; }) };
+    view.switchButton = new h.Node('switch'); view.switchButton.addComponent(h.UITransform).setContentSize(96, 96);
+    view.hintButton = new h.Node('hint'); view.hintButton.addComponent(h.UITransform).setContentSize(132, 44);
+    const target = () => view.guideTutorialView.render.mock.lastCall[0].target;
+    view.refreshGuideTutorial(); expect(target()).toBe('hs_a_notice');
+    view.onSwitchViewClick(); expect(shown).toBe(false);
+    view.onHotspotClick('hs_b_terminal');
+    view.onSwitchViewClick(); expect(target()).toBe('hs_a_notice');
+    view.onHotspotClick('hs_a_notice'); view.refreshGuideTutorial(); expect(target()).toBe('hint');
+    view.onSwitchViewClick(); expect(shown).toBe(false);
+    view.openHintHistory(); view.hintHistory.close();
+    view.onSwitchViewClick(); expect(target()).toBe('hint');
+    view.openHintHistory(); view.hintHistory.close(); view.refreshGuideTutorial();
+    expect(target()).toBe('switch');
+    expect(view.guideTutorialView.render.mock.lastCall[0].text).toContain('切换视角');
+    view.onSwitchViewClick(); expect(target()).toBe('hs_b_terminal');
+    const terminal = view.guideTutorial.step('B');
+    view.onSwitchViewClick(); expect(shown).toBe(false);
+    view.onHotspotClick('hs_a_notice'); view.openHintHistory(); view.hintHistory.close();
+    view.onSwitchViewClick(); expect(view.guideTutorial.step('B')).toEqual(terminal);
+    expect(target()).toBe('hs_b_terminal');
+    view.onHotspotClick('hs_b_terminal'); view.refreshGuideTutorial(); expect(target()).toBe('hs_b_window');
+    const egg = view.guideTutorial.step('B');
+    view.onSwitchViewClick(); expect(shown).toBe(false);
+    view.onSwitchViewClick(); expect(view.guideTutorial.step('B')).toEqual(egg);
+    view.guideTutorial.skipEgg('B'); view.refreshGuideTutorial(); expect(target()).toBe('hs_b_register');
+    expect(runtime.getState().hintsRemaining).toBe(3);
+  });
+
+  it('提前切换、慢加载和过期图片回调都不会把另一视角的引导画到当前背景', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorial.finishOpening();
+    view.guideTutorial.recordHotspot('hs_a_notice', 'A');
+    view.guideTutorial.recordHintHistory();
+    view.guideTutorial.recordViewSwitch('A', 'B');
+    view.guideTutorialView = { render: vi.fn(), hide: vi.fn() };
+    view.bgNode = new h.Node('bg'); view.bgSprite = { spriteFrame: new h.SpriteFrame() };
+    view.switchButton = new h.Node('switch'); view.switchButton.addComponent(h.UITransform).setContentSize(96, 96);
+    view.displayedSceneKey = view.sceneKeyOf(runtime.getState());
+    const pending: Array<(frame: any) => void> = [];
+    view.loadFrame = (_key: string, done: (frame: any) => void) => pending.push(done);
+    view.layoutBackground = vi.fn(); view.touchBackdrop = vi.fn();
+    view.syncHotspots = vi.fn(); view.refreshHud = vi.fn();
+    view.syncRevealOverlays = vi.fn(); view.syncEggOverlays = vi.fn();
+    const request = (side: 'A' | 'B') => {
+      runtime.switchView(side);
+      const state = runtime.getState(); view.renderedSceneKey = view.sceneKeyOf(state); view.renderView(state);
+    };
+    const frame = { originalSize: { width: 1536, height: 864 } };
+    request('B'); view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render).not.toHaveBeenCalled();
+    view.onHotspotClick('hs_b_terminal');
+    expect(view.guideTutorial.step('B').target).toBe('hs_b_terminal');
+    pending[0](frame); view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render.mock.lastCall[0].target).toBe('hs_b_terminal');
+    request('A'); request('B');
+    pending[1](frame); // A 的过期请求不得覆盖已经显示的 B。
+    expect(view.displayedSceneKey).toBe(view.sceneKeyOf(runtime.getState()));
+    pending[2](frame); view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render.mock.lastCall[0].target).toBe('hs_b_terminal');
+    request('A'); pending[3](frame); view.refreshGuideTutorial();
+    expect(view.guideTutorialView.hide).toHaveBeenCalled();
+    expect(view.guideTutorial.step('A').visible).toBe(false);
+    expect(view.guideTutorial.step('B').target).toBe('hs_b_terminal');
+  });
+
+  it('第三步只在 A 显示，A 长按回看后先进入独立切换引导，再切 B 看终端', () => {
+    const h = harness(); const config = configOf('guide');
+    const runtime = new LevelRuntime(config, { mode: 'solo' });
+    const view = h.viewFor(runtime, config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorial.finishOpening('A'); view.guideTutorial.recordHotspot('hs_a_notice', 'A');
+    runtime.switchView('B'); expect(view.guideTutorial.step('B').visible).toBe(false);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const touch = { getUILocation: () => ({ x: 0, y: 0 }) };
+    try {
+      view.onHintPressStart(touch); clock.mockReturnValue(1600); view.onHintRelease();
+      view.hintHistory.close(); expect(view.guideTutorial.step('A').target).toBe('hint');
+      runtime.switchView('A');
+      view.onHintPressStart(touch); clock.mockReturnValue(2200); view.onHintRelease();
+      view.hintHistory.close(); expect(view.guideTutorial.step('A').target).toBe('switch');
+      view.onSwitchViewClick();
+      expect(runtime.getCurrentView()).toBe('B');
+      expect(view.guideTutorial.step('B').target).toBe('hs_b_terminal');
+      expect(runtime.getState().hintsRemaining).toBe(3);
+    } finally { clock.mockRestore(); }
+  });
+
+  it('即使步骤给出错误热点，也不读取另一个视角的坐标', () => {
+    const h = harness(); const config = configOf('guide');
+    const view = h.viewFor(new LevelRuntime(config, { mode: 'solo' }), config);
+    view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorial.finishOpening();
+    view.guideTutorial.step = () => ({ target: 'hs_b_terminal', text: '不应显示' });
+    view.guideTutorialView = { render: vi.fn(), hide: vi.fn() };
+    view.refreshGuideTutorial();
+    expect(view.guideTutorialView.render).not.toHaveBeenCalled();
+    expect(view.guideTutorialView.hide).toHaveBeenCalled();
+  });
+
+  it('每次刷新都把背包按钮、展开面板和对话放在高亮上方，关闭面板不影响指引', () => {
     const h = harness(); const config = configOf('guide');
     const view = h.viewFor(new LevelRuntime(config, { mode: 'solo' }), config);
     view.guideTutorial = new GuideTutorial('solo', 'A');
     view.guideTutorial.finishOpening();
     view.dialogNode = new h.Node('dialog'); view.node.addChild(view.dialogNode);
+    view.inventoryButton = new h.Node('inventory'); view.node.addChild(view.inventoryButton);
+    const inventoryPanel = new h.Node('inventoryPanel'); view.node.addChild(inventoryPanel);
+    view.inventoryPanel = { node: inventoryPanel };
     const Tutorial = h.load('GuideTutorialView');
     view.guideTutorialView = new Tutorial(view.node);
     for (let n = 0; n < 2; n++) {
       view.refreshGuideTutorial();
       expect(view.node.children.indexOf(view.dialogNode)).toBeGreaterThan(view.node.children.indexOf(view.guideTutorialView.node));
+      expect(view.node.children.indexOf(view.inventoryButton)).toBeGreaterThan(view.node.children.indexOf(view.guideTutorialView.node));
+      expect(view.node.children.indexOf(inventoryPanel)).toBeGreaterThan(view.node.children.indexOf(view.guideTutorialView.node));
     }
     view.dialogNode.active = false;
+    inventoryPanel.active = false;
     view.refreshGuideTutorial();
     expect(view.guideTutorialView.node.active).toBe(true);
     expect(view.guideTutorial.step('A').target).toBe('hs_a_notice');
@@ -188,6 +355,7 @@ describe('关卡引导与提示回看', () => {
     const h = harness(); const Tutorial = h.load('GuideTutorialView');
     const guide = new GuideTutorial('duo', 'B');
     guide.finishOpening(); guide.recordHotspot('hs_b_terminal', 'B');
+    guide.recordHintHistory();
     const display = new Tutorial(new h.Node(), () => guide.skipEgg());
     display.render(guide.step('B'), null, { width: 1280, height: 720 }, { top: 0, bottom: 0, left: 0, right: 0 });
     const skip = display.node.getChildByName('skipEgg');
@@ -214,9 +382,12 @@ describe('关卡引导与提示回看', () => {
     view.onSwitchViewClick();
     view.onHotspotClick('hs_b_window');
     expect(runtime.getStatus()).toBe('playing');
-    expect(view.guideTutorial.step('B').target).toBe('switch');
+    expect(view.guideTutorial.step('B').visible).toBe(false);
     view.onSwitchViewClick();
     view.onHotspotClick('hs_a_notice');
+    expect(view.guideTutorial.step('A').target).toBe('hint');
+    view.openHintHistory();
+    view.hintHistory.close();
     expect(view.guideTutorial.step('A').target).toBe('switch');
     view.onSwitchViewClick();
     view.onHotspotClick('hs_b_terminal');
@@ -233,6 +404,7 @@ describe('关卡引导与提示回看', () => {
     const h = harness(); const config = configOf('guide');
     const view = h.viewFor(new LevelRuntime(config, { mode: 'solo' }), config);
     view.guideTutorial = new GuideTutorial('solo', 'A');
+    view.guideTutorial.finishOpening();
     view.guideTutorialView = { render: vi.fn(), hide: vi.fn() };
     view.detailPopup = { isOpen: () => true };
     view.refreshGuideTutorial();
@@ -275,6 +447,7 @@ describe('关卡引导与提示回看', () => {
     const content = view.hintHistory.node.getChildByName('card').getChildByName('viewport').getChildByName('content');
     expect(view.hintHistory.node.getChildByName('card').getChildByName('note')).toBeNull();
     expect(content.children[0].getComponent(h.Label).string).toContain('还没有解锁提示');
+    expect(content.children[0].getComponent(h.Label).string).not.toContain('短按');
     expect(runtime.getState().hintsRemaining).toBe(3);
     view.hintHistory.close();
     view.onHintPressStart({ getUILocation: () => ({ x: 0, y: 0 }) });

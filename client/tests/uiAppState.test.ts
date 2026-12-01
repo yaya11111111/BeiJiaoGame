@@ -110,7 +110,11 @@ describe('E outer page state', () => {
     const regions = getMapRegions(signedIn);
 
     expect(regions).toHaveLength(11);
-    expect(regions[0].title).toBe('南门区域');
+    expect(regions.map((region) => region.title)).toEqual([
+      '南校门 · 指路石', '南门 · 升旗台', '东西门 · 林荫路', '思源楼 · 思源碑',
+      '图书馆 · 明湖', '明湖 · 茅以升坐像', '机械楼 · 校史馆', '八教 · 铁路线路',
+      '西操场 · 奋进雕塑', '学生活动中心 · 芳华园', '天佑会堂 · 詹天佑铜像',
+    ]);
     expect(regions[0].state).toBe('locked');
     expect(regions[1].state).toBe('locked');
     expect(regions[2].state).toBe('locked');

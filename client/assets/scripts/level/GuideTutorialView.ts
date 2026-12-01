@@ -17,9 +17,9 @@ export class GuideTutorialView {
     this.graphics = this.node.addComponent(Graphics);
     this.title = addLabel(this.node, 'instruction', '', 22, new Color(255, 241, 168), 0.5, 0.5);
     this.title.isBold = true;
-    this.note = addLabel(this.node, 'exploration', `${GUIDE_EGG_TIP}\n提示：短按获取下一条，长按查看已解锁提示；回看不消耗次数。`, 16, new Color(242, 238, 214), 0.5, 0.5);
+    this.note = addLabel(this.node, 'exploration', GUIDE_EGG_TIP, 16, new Color(242, 238, 214), 0.5, 0.5);
     this.note.lineHeight = 22;
-    this.skip = makeButton(this.node, 'skipEgg', '先去登记', 116, 32, 0, 0, onSkipEgg);
+    this.skip = makeButton(this.node, 'skipEgg', '跳过彩蛋', 116, 32, 0, 0, onSkipEgg);
     this.skip.active = false;
     this.node.active = false;
   }
@@ -50,7 +50,7 @@ export class GuideTutorialView {
     this.note.overflow = Label.Overflow.SHRINK;
     this.note.string = step.target === 'dialog'
       ? `读完后点击小轨的对话框，继续操作引导。\n${GUIDE_EGG_TIP}`
-      : `${GUIDE_EGG_TIP}\n提示：短按获取下一条，长按查看已解锁提示；回看不消耗次数。`;
+      : step.note ?? GUIDE_EGG_TIP;
     this.skip.active = !!step.optional;
     this.skip.setPosition(x + width / 2 - 72, y + 28);
     if (!rect) return;
