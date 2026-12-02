@@ -363,6 +363,7 @@ export class AppShellView extends Component {
   private rankingNotice = '';
   private rankingScrollRow = 0;
   private rankingTouchStartY = 0;
+  private rankingScrollStartRow = 0;
   private partnerPage = 0;
   private partnerTouchStartX = 0;
   private invitedPartnerId = '';
@@ -422,6 +423,7 @@ export class AppShellView extends Component {
     this.root.on(Node.EventType.TOUCH_MOVE, this.onPageTouchMove, this, true);
     this.root.on(Node.EventType.TOUCH_END, this.onPageTouchEnd, this, true);
     this.root.on(Node.EventType.TOUCH_CANCEL, this.onPageTouchEnd, this, true);
+    this.root.on(Node.EventType.MOUSE_WHEEL, this.onPageMouseWheel, this);
     this.syncLayout();
     this.render();
   }
@@ -639,17 +641,47 @@ export class AppShellView extends Component {
   }
 
   private drawHome(): void {
-    this.cardPanel(70, 180, 620, 390, new Color(255, 252, 246, 245));
-    this.washiTape(96, 574, 76, C.yellow);
-    this.washiTape(586, 574, 76, C.mint);
-    this.contentTitle('北京交通大学 · 校园协作解谜', '知行谜站，', '说出另一半线索。');
-    this.button('开始游戏', 180, 310, 150, 52, () => this.openModeSelect(false), C.blueDeep, C.white);
-    this.button('查看校园地图', 360, 310, 170, 52, () => this.browseMap(), C.white, C.ink);
-    this.levelSketchCard(720, 180, 470, 390);
-    this.featureCard('⌁', '校园地图', 90, 64, C.mint, () => this.browseMap());
-    this.featureCard('◎', '单人 / 好友', 310, 64, C.yellow, () => this.openModeSelect(false));
-    this.featureCard('▤', '成就图鉴', 530, 64, C.coral, () => this.setState(navigateTo(this.state, 'collection')));
-    this.progressPanel(750, 64, 410, 100, () => this.setState(navigateTo(this.state, 'levels')));
+    this.roundRect(this.root!, 700, 400, 70, 186, C.shadow, new Color(0, 0, 0, 0), 24);
+    this.roundRect(this.root!, 700, 400, 70, 190, new Color(61, 108, 126, 255), new Color(0, 0, 0, 0), 24);
+    this.circle(730, 550, 112, new Color(255, 255, 255, 13));
+    this.circle(678, 272, 146, new Color(255, 255, 255, 10));
+    this.text('北京交通大学', 104, 550, 13, C.yellow, 220, 'LEFT', true);
+    this.text('知行谜站，', 104, 496, 46, C.paper, 520, 'LEFT', true);
+    this.text('说出另一半线索。', 104, 440, 46, C.yellow, 540, 'LEFT', true);
+    this.road(104, 385, 620, 385, 1, new Color(255, 255, 255, 45));
+    this.button('开始游戏  →', 224, 318, 220, 56, () => this.openModeSelect(false), C.yellow, C.ink, false);
+    this.button('看看校园地图', 452, 318, 190, 56, () => this.browseMap(), C.paper, C.blueDeep, false);
+    this.drawHomeJourneyCard(800, 190, 410, 400);
+    this.featureCard('⌁', '校园地图', 90, 62, C.mint, () => this.browseMap());
+    this.featureCard('◎', '单人 / 好友', 310, 62, C.yellow, () => this.openModeSelect(false));
+    this.featureCard('▤', '成就图鉴', 530, 62, C.coral, () => this.setState(navigateTo(this.state, 'collection')));
+    this.progressPanel(750, 58, 410, 104, () => this.setState(navigateTo(this.state, 'levels')));
+  }
+
+  private drawHomeJourneyCard(x: number, y: number, w: number, h: number): void {
+    const next = this.currentPreviewNode();
+    this.cardPanel(x, y, w, h, C.paper);
+    this.text('第 ' + this.levelNumber(next.levelId) + ' 关', x + 26, y + h - 38, 13, C.muted, 150, 'LEFT', true);
+    this.text(next.place, x + 26, y + h - 78, 26, C.ink, w - 52, 'LEFT', true);
+    const frame = this.mapRegionFrames[next.levelId];
+    if (frame) {
+      const areaW = w - 48;
+      const areaH = 220;
+      const scale = Math.min(areaW / (frame.rect.width || 1), areaH / (frame.rect.height || 1));
+      const imageW = (frame.rect.width || 1) * scale;
+      const imageH = (frame.rect.height || 1) * scale;
+      const centerX = x + 24 + areaW / 2;
+      const centerY = y + 92 + areaH / 2;
+      const image = this.makeNode('home-map-preview', this.root!, imageW, imageH, centerX, centerY);
+      image.getComponent(UITransform)!.setAnchorPoint(0.5, 0.5);
+      image.setPosition(centerX, centerY, 0);
+      const sprite = image.addComponent(Sprite);
+      sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+      sprite.spriteFrame = frame;
+    } else {
+      this.drawLevelSketch(next.levelId, x + 24, y + 92, w - 48, 220);
+    }
+    this.button('打开校园地图  →', x + w / 2, y + 35, w - 52, 40, () => this.browseMap(), C.blueDeep, C.white, false);
   }
 
   private drawModeSelect(): void {
@@ -685,9 +717,6 @@ export class AppShellView extends Component {
     this.cardPanel(642, cardY, 560, cardH, new Color(255, 252, 246, 255));
     this.text('联机房间', 676, 466, 25, C.ink, 220, 'LEFT', true);
     this.text(room ? room.inviteCode : '------', 676, 428, 20, room ? C.blueDeep : C.muted, 140, 'LEFT', true);
-    if (room) {
-      this.button('复制', 826, 428, 62, 30, () => this.copyRoomCode(room.inviteCode), C.white, C.blueDeep);
-    }
 
     const players = room?.players || [];
     const host = players.filter((player) => player.viewId === 'A')[0];
@@ -720,7 +749,7 @@ export class AppShellView extends Component {
     this.button('离开房间', 1044, 126, 190, 44, () => {
       if (room) this.confirmRoomExit('mode');
     }, C.white, room ? C.ink : C.locked);
-    if (this.noticeText) this.text(this.noticeText, 1020, 430, 13, C.coral, 280, 'CENTER');
+    if (this.noticeText) this.text(this.noticeText, 938, 541, 15, C.blueDeep, 500, 'CENTER', true);
   }
 
   private confirmRoomExit(destination: RoomExitDestination): void {
@@ -751,7 +780,7 @@ export class AppShellView extends Component {
     if (!player) {
       this.dashedRect(x, y, width, height, new Color(194, 202, 211, 255));
       if (inviteable) {
-        this.button('邀请好友加入', x + width / 2, y + height / 2, 240, 46, () => this.openPartnerInviteForRoom(), C.white, C.blueDeep);
+        this.button('邀请好友加入', x + width / 2, y + height / 2, 240, 46, () => this.shareRoomInviteFromRoom(), C.white, C.blueDeep);
         return;
       }
       this.text('+', x + width / 2, y + 54, 24, C.muted, 40, 'CENTER');
@@ -939,6 +968,15 @@ export class AppShellView extends Component {
     // 地图页不再单独占一行标题，横屏内容区把空间尽量留给底图。
     this.drawCampusMap(20, 8, 1240, 628);
     this.ensureMapEggHotspot();
+    this.drawMapZoomControls();
+  }
+
+  private drawMapZoomControls(): void {
+    this.button('+', 1226, 576, 40, 40, () => this.changeMapZoom(0.25), C.paper, C.ink);
+    this.button('−', 1226, 526, 40, 40, () => this.changeMapZoom(-0.25), C.paper, C.ink);
+    if (this.mapZoom > 1) {
+      this.button('1:1', 1226, 476, 40, 32, () => this.setMapZoom(1), C.paper, C.ink);
+    }
   }
 
   private drawCampusMap(x: number, y: number, w: number, h: number): void {
@@ -1040,6 +1078,12 @@ export class AppShellView extends Component {
     this.setMapZoom(this.mapZoom + delta);
   }
 
+  private onPageMouseWheel(event: EventMouse): void {
+    if (this.state.page !== 'map') return;
+    const point = event.getUILocation();
+    this.zoomMapAt(this.mapZoom + (event.getScrollY() > 0 ? 0.18 : -0.18), point.x, point.y);
+  }
+
   private onPageTouchStart(event: EventTouch): void {
     // 第一次触摸是解除自动播放限制的时机；已经响起时这里是无操作。
     this.syncBackgroundMusic();
@@ -1058,6 +1102,7 @@ export class AppShellView extends Component {
     } else if (this.state.page === 'ranking' && point.y >= 180 && point.y <= 470) {
       this.gesturePage = 'ranking';
       this.rankingTouchStartY = point.y;
+      this.rankingScrollStartRow = this.rankingScrollRow;
     } else if (this.state.page === 'partners' && point.y >= 160 && point.y <= 520) {
       this.gesturePage = 'partners';
       this.partnerTouchStartX = x;
@@ -1068,11 +1113,14 @@ export class AppShellView extends Component {
     if (this.state.page === 'map') this.onMapTouchMove(event);
     if (this.gesturePage === 'ranking' && this.state.page === 'ranking') {
       const y = this.pageTouchPoint(event).y;
-      const dy = y - this.rankingTouchStartY;
-      if (Math.abs(dy) >= 22) {
-        this.rankingTouchStartY = y;
+      const dy = this.rankingTouchStartY - y;
+      if (Math.abs(dy) >= 6) {
         const maxScroll = Math.max(0, this.rankingEntries.length - 5);
-        this.scrollRanking(dy > 0 ? -1 : 1, maxScroll);
+        const target = Math.max(0, Math.min(maxScroll, this.rankingScrollStartRow + Math.round(dy / 46)));
+        if (target !== this.rankingScrollRow) {
+          this.rankingScrollRow = target;
+          this.render();
+        }
       }
     }
   }
@@ -1093,6 +1141,7 @@ export class AppShellView extends Component {
       this.render();
       return;
     }
+    if (gesture === 'ranking') return;
     const startY = gesture === 'collection'
       ? this.collectionTouchStartY
       : gesture === 'records'
@@ -1112,7 +1161,7 @@ export class AppShellView extends Component {
       this.scrollRecords((distance > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(distance) / 44)), maxScroll);
     } else {
       const maxScroll = Math.max(0, this.rankingEntries.length - 5);
-      this.scrollRanking((distance > 0 ? 1 : -1) * Math.max(1, Math.round(Math.abs(distance) / 40)), maxScroll);
+      this.scrollRanking((distance > 0 ? -1 : 1) * Math.max(1, Math.round(Math.abs(distance) / 40)), maxScroll);
     }
   }
 
@@ -1563,6 +1612,32 @@ export class AppShellView extends Component {
     }
   }
 
+  /** 云端图鉴里的地图彩蛋（存为 eggs）恢复成 collection 解锁状态。 */
+  private restoreMapEggsFromLibrary(state: AppState): AppState {
+    return state.library.eggs.reduce((next, egg) => {
+      const known = next.collection.some((entry) => entry.id === egg.eggId);
+      return known ? completeMapAchievement(next, egg.eggId) : next;
+    }, state);
+  }
+
+  /** 把本机已经触发过的地图彩蛋补传云端，老用户换设备也能恢复。 */
+  private syncLocalMapEggsToCloud(): void {
+    if (!this.cloudApi || this.state.completedAchievementIds.length === 0) return;
+    const byLevel = new Map<string, Array<{ eggId: string; title: string }>>();
+    for (const id of this.state.completedAchievementIds) {
+      const region = getMapRegions(this.state).filter((item) => item.interactionId === id)[0];
+      const entry = this.state.collection.filter((item) => item.id === id)[0];
+      if (!region || !entry) continue;
+      const list = byLevel.get(region.levelId) || [];
+      list.push({ eggId: id, title: entry.title });
+      byLevel.set(region.levelId, list);
+    }
+    byLevel.forEach((eggs, levelId) => {
+      void this.cloudApi!.call('library.add', { levelId, clues: [], eggs })
+        .catch((error) => console.warn('[AppShellView] 地图彩蛋补传失败', levelId, error));
+    });
+  }
+
   private persistMapEggs(): void {
     try {
       this.store.write(MAP_EGG_STORE, JSON.stringify(this.state.completedAchievementIds));
@@ -1585,6 +1660,14 @@ export class AppShellView extends Component {
     this.mapEggStage[interactionId] = 0;
     delete this.mapEggErrors[interactionId];
     delete this.mapEggLockedUntil[interactionId];
+    const region = getMapRegions(this.state).filter((item) => item.interactionId === interactionId)[0];
+    if (this.cloudApi && region) {
+      void this.cloudApi.call('library.add', {
+        levelId: region.levelId,
+        clues: [],
+        eggs: [{ eggId: interactionId, title: entry ? entry.title : interactionId }],
+      }).catch((error) => console.warn('[AppShellView] 地图彩蛋同步失败', error));
+    }
     this.noticeText = '发现地图彩蛋：' + (entry ? entry.title : interactionId);
     this.render();
   }
@@ -3309,6 +3392,16 @@ export class AppShellView extends Component {
     void this.loadRanking(levelId, true);
   }
 
+  private shareRoomInviteFromRoom(): void {
+    const code = this.state.room?.inviteCode || '';
+    if (!code) return;
+    const shared = this.shareRoomInvite(code, '好友');
+    this.noticeText = shared
+      ? '邀请已发出，等好友点开卡片加入。'
+      : '房间码 ' + code + '，当前环境不能分享，请手动发给好友。';
+    this.render();
+  }
+
   private openPartnerInviteForRoom(): void {
     this.inviteReturnToRoom = true;
     this.openPartners();
@@ -3745,7 +3838,7 @@ export class AppShellView extends Component {
     this.text('个人资料', profileX + 32, profileY + profileH - 42, 22, C.ink, 180, 'LEFT', true);
     const avatarX = profileX + 86;
     const avatarY = profileY + profileH - 142;
-    this.drawProfileAvatar(avatarX, avatarY, 48, profile?.nickname || '我', profile?.avatarUrl);
+    this.drawAvatarCircle(avatarX, avatarY, 48, profile?.nickname || '我', profile?.avatarUrl, C.yellow);
     this.drawCameraBadge(avatarX - 34, avatarY - 34);
     this.button('', avatarX, avatarY, 112, 112, () => {
       this.chooseProfileAvatar();
@@ -4573,6 +4666,8 @@ export class AppShellView extends Component {
       if (!this.state.profile) return;
       const library = mergePlayerLibraries(this.state.library, libraryFromUnknown(remote));
       this.state = applyPlayerLibrary(this.state, library);
+      this.state = this.restoreMapEggsFromLibrary(this.state);
+      this.syncLocalMapEggsToCloud();
       this.persistLibrary(library);
       if (this.state.page === 'collection' || this.state.page === 'map') this.render();
     } catch (error) {
@@ -4733,26 +4828,73 @@ export class AppShellView extends Component {
     });
   }
 
-  private copyRoomCode(code: string): void {
-    const runtime = (globalThis as {
-      wx?: { setClipboardData?: (options: { data: string; success?: () => void; fail?: (error: unknown) => void }) => void };
-    }).wx;
-    if (!runtime?.setClipboardData) {
-      this.noticeText = '当前环境不支持复制，请手动记录房间码。';
-      this.render();
-      return;
+  private async copyRoomCode(code: string): Promise<void> {
+    try {
+      await requireWechatPrivacy();
+    } catch {
+      // 隐私拒绝时仍然允许手动记录房间码。
     }
-    runtime.setClipboardData({
-      data: code,
-      success: () => {
-        this.noticeText = '房间码已复制。';
-        this.render();
-      },
-      fail: () => {
-        this.noticeText = '复制失败，请手动记录房间码。';
-        this.render();
-      },
-    });
+    const runtime = (globalThis as {
+      wx?: {
+        setClipboardData?: (options: { data: string; success?: () => void; fail?: (error: unknown) => void }) => void;
+        showModal?: (options: { title: string; content: string; showCancel?: boolean }) => void;
+      };
+    }).wx;
+    if (runtime?.setClipboardData) {
+      try {
+        runtime.setClipboardData({
+          data: code,
+          success: () => this.showRoomCopyResult(true),
+          fail: () => { void this.copyRoomCodeInBrowser(code); },
+        });
+        return;
+      } catch {
+        // 开发者工具里可能无法调用，继续尝试浏览器剪贴板。
+      }
+    }
+    await this.copyRoomCodeInBrowser(code);
+  }
+
+  private showRoomCopyResult(copied: boolean): void {
+    this.noticeText = copied ? '房间码已复制，可直接发给好友。' : '复制失败，请手动记录房间码。';
+    if (!copied) {
+      const wxApi = (globalThis as {
+        wx?: { showModal?: (options: { title: string; content: string; showCancel?: boolean }) => void };
+      }).wx;
+      const code = this.state.room?.inviteCode || '';
+      if (code) wxApi?.showModal?.({ title: '房间码', content: code, showCancel: false });
+    }
+    if (this.state.page === 'room') this.render();
+  }
+
+  private async copyRoomCodeInBrowser(code: string): Promise<void> {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(code);
+        this.showRoomCopyResult(true);
+        return;
+      } catch (_) {
+        // 非安全上下文或权限拒绝时，再试兼容浏览器的复制方式。
+      }
+    }
+    if (typeof document !== 'undefined' && document.body) {
+      const input = document.createElement('textarea');
+      try {
+        input.value = code;
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        const copied = document.execCommand('copy');
+        this.showRoomCopyResult(copied);
+        return;
+      } catch (_) {
+        // 页面会提示手动复制。
+      } finally {
+        input.remove();
+      }
+    }
+    this.showRoomCopyResult(false);
   }
 
   private profileNameInput(x: number, y: number, width = 250): void {
@@ -5065,7 +5207,7 @@ export class AppShellView extends Component {
     const completed = getMapNodes(this.state).filter((node) => node.state === 'completed').length;
     const unlocked = getMapNodes(this.state).filter((node) => node.state !== 'locked').length;
     this.cardPanel(x, y, w, h);
-    this.washiTape(x + 26, y + h - 6, 72, C.blue);
+    this.washiTape(x + (w - 72) / 2, y + h - 13, 72, C.blue);
     this.text('地图进度', x + 24, y + 76, 20, C.ink, 160, 'LEFT', true);
     this.text('已开放 ' + unlocked + '/' + MAP_NODES.length + ' · 已通关 ' + completed + '/' + MAP_NODES.length, x + 24, y + 40, 16, C.muted, 250, 'LEFT');
     this.button('', x + w / 2, y + h / 2, w, h, onClick, new Color(0, 0, 0, 0), C.white, false);
