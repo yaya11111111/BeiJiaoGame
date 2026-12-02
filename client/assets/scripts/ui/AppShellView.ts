@@ -640,7 +640,7 @@ export class AppShellView extends Component {
 
   private drawHome(): void {
     this.roundRect(this.root!, 700, 400, 70, 186, C.shadow, new Color(0, 0, 0, 0), 24);
-    this.roundRect(this.root!, 700, 400, 70, 190, C.blueDeep, new Color(0, 0, 0, 0), 24);
+    this.roundRect(this.root!, 700, 400, 70, 190, new Color(61, 108, 126, 255), new Color(0, 0, 0, 0), 24);
     this.circle(730, 550, 112, new Color(255, 255, 255, 13));
     this.circle(678, 272, 146, new Color(255, 255, 255, 10));
     this.text('北京交通大学', 104, 550, 13, C.yellow, 220, 'LEFT', true);
@@ -663,14 +663,22 @@ export class AppShellView extends Component {
     this.text(next.place, x + 26, y + h - 78, 26, C.ink, w - 52, 'LEFT', true);
     const frame = this.mapRegionFrames[next.levelId];
     if (frame) {
-      const image = this.makeNode('home-map-preview', this.root!, w - 48, 220, x + 24, y + 92);
+      const areaW = w - 48;
+      const areaH = 220;
+      const scale = Math.min(areaW / (frame.rect.width || 1), areaH / (frame.rect.height || 1));
+      const imageW = (frame.rect.width || 1) * scale;
+      const imageH = (frame.rect.height || 1) * scale;
+      const centerX = x + 24 + areaW / 2;
+      const centerY = y + 92 + areaH / 2;
+      const image = this.makeNode('home-map-preview', this.root!, imageW, imageH, centerX, centerY);
+      image.getComponent(UITransform)!.setAnchorPoint(0.5, 0.5);
+      image.setPosition(centerX, centerY, 0);
       const sprite = image.addComponent(Sprite);
       sprite.sizeMode = Sprite.SizeMode.CUSTOM;
       sprite.spriteFrame = frame;
     } else {
       this.drawLevelSketch(next.levelId, x + 24, y + 92, w - 48, 220);
     }
-    this.text(next.title, x + 26, y + 60, 13, C.muted, 200, 'LEFT');
     this.button('打开校园地图  →', x + w / 2, y + 35, w - 52, 40, () => this.browseMap(), C.blueDeep, C.white, false);
   }
 
@@ -1591,6 +1599,14 @@ export class AppShellView extends Component {
     }
   }
 
+  /** 云端图鉴里的地图彩蛋（存为 eggs）恢复成 collection 解锁状态。 */
+  private restoreMapEggsFromLibrary(state: AppState): AppState {
+    return state.library.eggs.reduce((next, egg) => {
+      const known = next.collection.some((entry) => entry.id === egg.eggId);
+      return known ? completeMapAchievement(next, egg.eggId) : next;
+    }, state);
+  }
+
   private persistMapEggs(): void {
     try {
       this.store.write(MAP_EGG_STORE, JSON.stringify(this.state.completedAchievementIds));
@@ -1613,6 +1629,14 @@ export class AppShellView extends Component {
     this.mapEggStage[interactionId] = 0;
     delete this.mapEggErrors[interactionId];
     delete this.mapEggLockedUntil[interactionId];
+    const region = getMapRegions(this.state).filter((item) => item.interactionId === interactionId)[0];
+    if (this.cloudApi && region) {
+      void this.cloudApi.call('library.add', {
+        levelId: region.levelId,
+        clues: [],
+        eggs: [{ eggId: interactionId, title: entry ? entry.title : interactionId }],
+      }).catch((error) => console.warn('[AppShellView] 地图彩蛋同步失败', error));
+    }
     this.noticeText = '发现地图彩蛋：' + (entry ? entry.title : interactionId);
     this.render();
   }
@@ -4610,6 +4634,7 @@ export class AppShellView extends Component {
       if (!this.state.profile) return;
       const library = mergePlayerLibraries(this.state.library, libraryFromUnknown(remote));
       this.state = applyPlayerLibrary(this.state, library);
+      this.state = this.restoreMapEggsFromLibrary(this.state);
       this.persistLibrary(library);
       if (this.state.page === 'collection' || this.state.page === 'map') this.render();
     } catch (error) {
@@ -5149,7 +5174,7 @@ export class AppShellView extends Component {
     const completed = getMapNodes(this.state).filter((node) => node.state === 'completed').length;
     const unlocked = getMapNodes(this.state).filter((node) => node.state !== 'locked').length;
     this.cardPanel(x, y, w, h);
-    this.washiTape(x + 26, y + h - 6, 72, C.blue);
+    this.washiTape(x + (w - 72) / 2, y + h - 13, 72, C.blue);
     this.text('地图进度', x + 24, y + 76, 20, C.ink, 160, 'LEFT', true);
     this.text('已开放 ' + unlocked + '/' + MAP_NODES.length + ' · 已通关 ' + completed + '/' + MAP_NODES.length, x + 24, y + 40, 16, C.muted, 250, 'LEFT');
     this.button('', x + w / 2, y + h / 2, w, h, onClick, new Color(0, 0, 0, 0), C.white, false);
