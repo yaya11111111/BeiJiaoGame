@@ -10,7 +10,7 @@
  * 组件在微信端的实现差异。
  */
 
-import { Color, Graphics, Label, Layers, Node, UITransform, sys } from 'cc';
+import { Color, Graphics, Label, Layers, Node, Tween, UITransform, sys, tween } from 'cc';
 
 /** 屏幕四边的安全区边距（刘海 / 状态栏 / home 指示条），单位是设计分辨率 */
 export interface SafeInsets {
@@ -75,10 +75,10 @@ export const COLOR = {
   textDim: new Color(170, 180, 196, 255),
   success: new Color(120, 230, 150, 255),
   failed: new Color(240, 130, 130, 255),
-  button: new Color(60, 77, 97, 245),
-  buttonRim: new Color(132, 153, 174, 190),
+  button: new Color(81, 112, 151, 240),
+  buttonRim: new Color(161, 187, 211, 175),
   buttonEdge: new Color(130, 170, 220, 255),
-  buttonAlt: new Color(40, 52, 68, 235),
+  buttonAlt: new Color(64, 83, 108, 230),
   chosen: new Color(74, 132, 96, 245),
 };
 
@@ -93,31 +93,60 @@ export function setButtonFill(node: Node, fill: Color): void {
 function skinButton(node: Node, width: number, height: number, initialFill: Color, circle = false): void {
   const g = node.addComponent(Graphics);
   const text = node.getChildByName('text')!;
+  const textPosition = { x: text.position.x, y: text.position.y, z: text.position.z };
   let fill = initialFill;
-  let pressed = false;
+  const feedback = { press: 0 };
   const paint = () => {
-    const scale = pressed ? 0.96 : 1;
+    if (!node.isValid || !text.isValid) return;
+    const press = feedback.press;
+    const scale = 1 - press * 0.04;
     const w = width * scale, h = height * scale;
-    const y = pressed ? -1 : 0;
+    const y = -2 * press;
+    const depth = 3 - 2 * press;
     const shape = (offset: number) => {
       if (circle) g.circle(0, y + offset, w / 2);
       else g.roundRect(-w / 2, -h / 2 + y + offset, w, h, 8);
     };
     g.clear();
-    g.fillColor = new Color(16, 25, 38, pressed ? 60 : 110);
-    shape(pressed ? -1 : -3); g.fill();
-    g.fillColor = pressed
-      ? new Color(Math.min(255, fill.r + 18), Math.min(255, fill.g + 18), Math.min(255, fill.b + 18), fill.a)
-      : fill;
+    // 淡投影与实色底座分开，底座停在下方，表面按下时靠近底座。
+    g.fillColor = new Color(32, 48, 68, Math.round(30 - press * 16));
+    shape(-depth - 2); g.fill();
+    g.fillColor = new Color(Math.round(fill.r * 0.78), Math.round(fill.g * 0.78), Math.round(fill.b * 0.78), fill.a);
+    shape(-depth); g.fill();
+    g.fillColor = press === 0 ? fill
+      : new Color(Math.min(255, fill.r + 18 * press), Math.min(255, fill.g + 18 * press), Math.min(255, fill.b + 18 * press), fill.a);
     shape(0); g.fill();
     g.strokeColor = COLOR.buttonRim; g.lineWidth = 1.5;
     shape(0); g.stroke();
+    // 冷色柔光只沿上缘，避免形成醒目的整圈亮边。
+    g.strokeColor = new Color(202, 221, 235, Math.round(72 - press * 36)); g.lineWidth = 1.25;
+    if (circle) {
+      const radius = w / 2 - 3;
+      for (let i = 0; i <= 12; i++) {
+        const angle = Math.PI * (0.18 + i / 12 * 0.64);
+        const x = Math.cos(angle) * radius, top = y + Math.sin(angle) * radius;
+        if (i === 0) g.moveTo(x, top); else g.lineTo(x, top);
+      }
+    } else {
+      g.moveTo(-w / 2 + 10, y + h / 2 - 3);
+      g.lineTo(w / 2 - 10, y + h / 2 - 3);
+    }
+    g.stroke();
     text.setScale(scale, scale, 1);
+    text.setPosition(textPosition.x, textPosition.y + y, textPosition.z);
   };
+  const stop = () => Tween.stopAllByTarget(feedback);
+  const reset = () => { stop(); feedback.press = 0; paint(); };
   buttonSkins.set(node, { setFill: (value) => { fill = value; paint(); } });
-  node.on(Node.EventType.TOUCH_START, () => { pressed = true; paint(); }, node);
-  node.on(Node.EventType.TOUCH_END, () => { pressed = false; paint(); }, node);
-  node.on(Node.EventType.TOUCH_CANCEL, () => { pressed = false; paint(); }, node);
+  node.on(Node.EventType.TOUCH_START, () => { stop(); feedback.press = 1; paint(); }, node);
+  node.on(Node.EventType.TOUCH_END, () => {
+    stop();
+    if (feedback.press === 0) return;
+    tween(feedback).to(0.1, { press: 0 }, { easing: 'quadOut', onUpdate: paint }).call(paint).start();
+  }, node);
+  node.on(Node.EventType.TOUCH_CANCEL, reset, node);
+  node.on(Node.EventType.ACTIVE_IN_HIERARCHY_CHANGED, () => { if (!node.activeInHierarchy) reset(); }, node);
+  node.on(Node.EventType.NODE_DESTROYED, stop, node);
   paint();
 }
 

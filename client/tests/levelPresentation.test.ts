@@ -41,11 +41,13 @@ function harness(richTextAvailable = false) {
   }
   const loads: { key: string; done: (err: Error | null, asset: any) => void }[] = [];
   class Node {
-    static EventType = { TOUCH_START: 'touch-start', TOUCH_MOVE: 'touch-move', TOUCH_END: 'touch-end', TOUCH_CANCEL: 'touch-cancel' };
+    static EventType = { TOUCH_START: 'touch-start', TOUCH_MOVE: 'touch-move', TOUCH_END: 'touch-end', TOUCH_CANCEL: 'touch-cancel',
+      NODE_DESTROYED: 'node-destroyed', ACTIVE_IN_HIERARCHY_CHANGED: 'active-in-hierarchy-changed' };
     children: Node[] = []; parent: Node | null = null; active = true; isValid = true;
     position = new Vec3(); scale = new Vec3(1, 1, 1); components = new Map<any, any>();
     private listeners = new Map<string, Set<(...args: any[]) => void>>();
     constructor(public name = '') {}
+    get activeInHierarchy(): boolean { return this.active && (this.parent?.activeInHierarchy ?? true); }
     addComponent(Type: any): any { const value = new Type(); value.node = this; this.components.set(Type, value); return value; }
     addChild(child: Node) { if (child.parent === this) return; child.parent = this; this.children.push(child); }
     getChildByName(name: string) { return this.children.find(child => child.name === name) ?? null; }
@@ -64,7 +66,7 @@ function harness(richTextAvailable = false) {
     off(type: string) { this.listeners.delete(type); }
     emit(type: string, ...args: any[]) { this.listeners.get(type)?.forEach(callback => callback(...args)); }
     removeFromParent() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); this.parent = null; }
-    destroy() { this.isValid = false; }
+    destroy() { this.isValid = false; this.emit(Node.EventType.NODE_DESTROYED); }
   }
   const animations: { target: any; steps: (() => void)[]; active: boolean }[] = [];
   const tween = (target: any) => {
@@ -153,15 +155,19 @@ describe('共用按钮按压反馈', () => {
     const size = button.getComponent(h.UITransform);
     const initialSize = { width: size.width, height: size.height };
     const text = button.getChildByName('text');
+    const restY = text.position.y;
     button.emit(h.Node.EventType.TOUCH_START);
     expect(text.scale.x).toBe(0.96);
+    expect(text.position.y).toBe(restY - 2);
     expect(button.scale.x).toBe(1);
     expect({ width: size.width, height: size.height }).toEqual(initialSize);
     expect(button.position).toMatchObject({ x: 100, y: 120 });
     expect(clicked).not.toHaveBeenCalled();
     button.emit(h.Node.EventType.TOUCH_END);
-    expect(text.scale.x).toBe(1);
     expect(clicked).toHaveBeenCalledOnce();
+    h.complete();
+    expect(text.scale.x).toBe(1);
+    expect(text.position.y).toBe(restY);
   });
 
   it('取消触摸恢复外观且不触发点击，长按期间不会提前执行短按动作', () => {
@@ -181,6 +187,7 @@ describe('共用按钮按压反馈', () => {
     const button = grid.node.children[0];
     button.emit(h.Node.EventType.TOUCH_START);
     button.emit(h.Node.EventType.TOUCH_END);
+    h.complete();
     expect(picked).toHaveBeenCalledExactlyOnceWith('selected');
     const graphics = button.getComponent(h.Graphics);
     expect(graphics.fillColor).toEqual(kit.COLOR.chosen);
@@ -189,6 +196,22 @@ describe('共用按钮按压反馈', () => {
     button.emit(h.Node.EventType.TOUCH_CANCEL);
     expect(graphics.fillColor).toEqual(kit.COLOR.buttonAlt);
     expect(button.getChildByName('text').scale.x).toBe(1);
+  });
+
+  it('快速再次按下不会被旧回弹覆盖，隐藏或销毁时终止回弹', () => {
+    const h = harness(); const kit = h.load('UiKitView'); const clicked = vi.fn();
+    const button = kit.makeButton(new h.Node(), 'button', '提示 (3)', 132, 44, 0, 0, clicked);
+    const text = button.getChildByName('text');
+    button.emit(h.Node.EventType.TOUCH_START); button.emit(h.Node.EventType.TOUCH_END);
+    button.emit(h.Node.EventType.TOUCH_START); h.complete();
+    expect(text.scale.x).toBe(0.96); expect(text.position.y).toBe(-2);
+    button.active = false; button.emit(h.Node.EventType.ACTIVE_IN_HIERARCHY_CHANGED);
+    expect(text.scale.x).toBe(1); expect(text.position.y).toBe(0);
+    button.active = true;
+    button.emit(h.Node.EventType.TOUCH_START); button.emit(h.Node.EventType.TOUCH_END);
+    button.destroy();
+    expect(h.animations.every(animation => !animation.active)).toBe(true);
+    h.complete(); expect(clicked).toHaveBeenCalledTimes(2);
   });
 });
 
