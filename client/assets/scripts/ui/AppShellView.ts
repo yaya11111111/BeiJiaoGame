@@ -114,7 +114,7 @@ import {
   mapNodePoint,
 } from './MapLayout';
 import { loadUiSettings, saveUiSettings } from './SettingsStore';
-import { mountLevel } from '../level/LevelMountView';
+import { mountLevel, mountedLevelId } from '../level/LevelMountView';
 import type { LevelReview } from '../level/LevelRuntime';
 import {
   chooseAndUploadWechatImage,
@@ -436,6 +436,7 @@ export class AppShellView extends Component {
   }
 
   update(dt: number): void {
+    this.syncBackgroundMusic();
     // 邀请按钮 60 秒冷却结束后恢复
     if (this.invitedUntil > 0 && Date.now() >= this.invitedUntil) {
       this.invitedUntil = 0;
@@ -2422,6 +2423,7 @@ export class AppShellView extends Component {
     const ok = mountLevel({
       levelId: selected.levelId,
       autoHintsEnabled: this.state.settings.tutorialEnabled,
+      sfxEnabled: this.state.settings.sfxEnabled,
       // 双人使用房间分配的视角、统一开局时间和轮次标识。
       playMode: this.state.mode === 'duo' ? 'duo' : 'solo',
       roomCode: this.state.mode === 'duo' ? this.state.room?.inviteCode : undefined,
@@ -2741,7 +2743,7 @@ export class AppShellView extends Component {
 
   private setupBackgroundMusic(): void {
     if (this.bgmSource) return;
-    // 挂在 Canvas 下、不挂在 this.root 下：进关卡时外层被隐藏，音乐不应跟着停。
+    // 音乐节点留在 Canvas，由 syncBackgroundMusic 在关卡挂载期间暂停。
     const node = new Node('E-BGM');
     this.node.addChild(node);
     const source = node.addComponent(AudioSource);
@@ -2819,7 +2821,7 @@ export class AppShellView extends Component {
   private syncBackgroundMusic(): void {
     const source = this.bgmSource;
     if (!source || !this.bgmClip) return;
-    const shouldPlay = this.state.settings.bgmEnabled && !this.appHidden;
+    const shouldPlay = this.state.settings.bgmEnabled && !this.appHidden && mountedLevelId() === null;
     const playing = source.state === AudioSource.AudioState.PLAYING;
     if (shouldPlay && !playing) {
       try {

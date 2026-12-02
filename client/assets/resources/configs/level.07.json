@@ -53,5 +53,10 @@
     "progress": [
       "node_sports"
     ]
+  },
+  "finishCard": {
+    "front": "details/L07_card_2",
+    "back": "details/L07_card_1",
+    "holdSec": 1.2
   }
 }

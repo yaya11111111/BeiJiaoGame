@@ -4,7 +4,7 @@
   "_designNote": "开发卡说展板“可以取下、旋转、翻面”，现有引擎没有旋转/翻面手势（见《谜题模板v1》第七节）。这里把朝向吸收进“哪块板放进哪一格”：每个槽位只接受正确的那块板，挑错是软拒绝、不消耗、不扣次数，所以不会死局。",
   "_designNote2": "设计稿的陷阱“按时间从左到右摆成①→⑥”保留了：下排正确的顺序是总展试摆 / 回收测试 / 分站试摆，不是按时间排。",
   "_designNote3": "展板先拾取再放入（用 acceptedItems 走背包），不是开发卡里“点槽位弹选项”的简化版 —— 这样“先拿板”这一步是硬性的，玩家必须先在桌上把六块板收进背包。",
-  "_assetNote": "单独残片使用 details/L04_route_fragment_01、details/L06_route_fragment_02、details/L07_route_fragment_03；逐图核对后，details/L06_route_fragment_02_01 用作①②拼合结果，details/L07_route_fragment_03_02_01 用作完整路线查看图。卡 06 还没有独立卡面，所以没有 finishCard。",
+  "_assetNote": "单独残片使用 details/L04_route_fragment_01、details/L06_route_fragment_02、details/L07_route_fragment_03；逐图核对后，details/L06_route_fragment_02_01 用作①②拼合结果，details/L07_route_fragment_03_02_01 用作完整路线查看图。卡 06 已配正反面通关展示。",
   "levelId": "L06",
   "chapterId": "sports",
   "title": "第 6 关 · 机械楼",
@@ -533,5 +533,10 @@
       "node_train_model"
     ]
   },
-  "_nodeNote": "地图节点 id 是给引擎用的标识，显示名归 E 的地图。**取值必须和 E 的 MAP_NODES 对得上**（约定：通关本关 → 解锁下一关那一站），client/tests/levelPlaythrough.test.ts 的“解锁链条”会守着这条。"
+  "_nodeNote": "地图节点 id 是给引擎用的标识，显示名归 E 的地图。**取值必须和 E 的 MAP_NODES 对得上**（约定：通关本关 → 解锁下一关那一站），client/tests/levelPlaythrough.test.ts 的“解锁链条”会守着这条。",
+  "finishCard": {
+    "front": "details/L06_card_2",
+    "back": "details/L06_card_1",
+    "holdSec": 1.2
+  }
 }

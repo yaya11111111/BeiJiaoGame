@@ -1250,11 +1250,14 @@ describe('线路残片拼图窗口', () => {
       inventory: ['route_fragment_3'], revealed: [], doneHotspots: [], wrongCount: 0, stage: '', views: { A: null, B: null },
     } });
     const view = h.viewFor(runtime, config); view.levelId = 'L07';
+    view.scheduleOnce=vi.fn();view.detailPopup={open:vi.fn(),close:vi.fn()};
     view.routePuzzle = { open: vi.fn(), isOpen:()=>false }; view.flash = vi.fn(); view.reportSubmit = vi.fn(); view.notifyFinish = vi.fn();
     view.onLevelSuccess('remote');
     expect(view.reportSubmit).toHaveBeenCalledOnce(); expect(view.notifyFinish).not.toHaveBeenCalled();
     expect(view.routePuzzle.open).toHaveBeenCalledOnce();
+    expect(view.detailPopup.open).not.toHaveBeenCalled();
     view.routePuzzle.open.mock.calls[0][1](); expect(view.notifyFinish).toHaveBeenCalledOnce();
+    expect(view.detailPopup.open).toHaveBeenCalledWith('details/L07_card_2');
   });
 });
 
@@ -1428,11 +1431,11 @@ describe('第九关表单与证据显示', () => {
 describe('第十关漫画卡缩放', () => {
   it('正面图在槽位内等比居中，卡背不混入陈列，读档后仍可回看', () => {
     const h=harness();const config=configOf('10');
-    const r=new LevelRuntime(config,{mode:'solo',restore:{inventory:['board_ready','placed_10_1','placed_10_5'],revealed:[],doneHotspots:['hs_a_card_slot_1','hs_a_card_slot_5'],wrongCount:0,stage:'cards',views:{A:'cards',B:'terminal_open'}}});
+    const r=new LevelRuntime(config,{mode:'solo',restore:{inventory:['board_ready','placed_10_1','placed_10_5','placed_10_6','placed_10_7','placed_10_8','placed_10_9'],revealed:[],doneHotspots:['hs_a_card_slot_1','hs_a_card_slot_5','hs_a_card_slot_6','hs_a_card_slot_7','hs_a_card_slot_8','hs_a_card_slot_9'],wrongCount:0,stage:'cards',views:{A:'cards',B:'terminal_open'}}});
     const view=h.viewFor(r,config);view.originalSize={width:1521,height:1476};
     view.loadFrame=(_key:string,done:any)=>done({originalSize:{width:1671,height:941}});
     view.syncRevealOverlays(r.getState(),false);
-    for(const id of ['hs_a_card_slot_1','hs_a_card_slot_5']) {
+    for(const id of ['hs_a_card_slot_1','hs_a_card_slot_5','hs_a_card_slot_6','hs_a_card_slot_7','hs_a_card_slot_8','hs_a_card_slot_9']) {
       const overlay=config.views.A.hotspots.find(s=>s.nodeId===id)!.revealOverlay!;
       const patch=mapRectIntoBox(overlay.rect!,view.originalSize,view.box);
       const node=view.revealOverlayNodes.get(id);const size=node.getComponent(h.UITransform);
@@ -1440,7 +1443,7 @@ describe('第十关漫画卡缩放', () => {
       expect(node.position.x+size.width/2).toBeCloseTo(patch.x+patch.w/2);
       expect(node.position.y+size.height/2).toBeCloseTo(patch.y+patch.h/2);
     }
-    for (const n of [6,8]) expect(config.views.A.hotspots.find(s=>s.nodeId===`hs_a_card_slot_${n}`)?.revealOverlay).toBeUndefined();
+    for (const n of [6,7,8,9]) expect(config.views.A.hotspots.find(s=>s.nodeId===`hs_a_card_slot_${n}`)?.revealOverlay?.assetKey).toBe(`details/L0${n}_card_2`);
     const open=vi.fn();view.detailPopup={open};view.onHotspotClick('hs_a_card_slot_1');
     expect(open).toHaveBeenCalledExactlyOnceWith('details/L01_card_2');
   });
@@ -1494,7 +1497,7 @@ it('翻面也能查看尚在背包中的卡，背字不覆盖物品名称或说�
   view.cardBacksVisible=true;view.refreshInventoryPanel();
   const backs=refresh.mock.calls[0][0] as any;
   expect(backs.find((i:any)=>i.itemId==='card_01').iconKey).toBe('details/L01_card_1');
-  const six=backs.find((i:any)=>i.itemId==='card_06');expect(six.faceText).toBe('站');expect(six.name).toContain('漫画卡 06');expect(six.desc).toBeUndefined();
+  const six=backs.find((i:any)=>i.itemId==='card_06');expect(six.iconKey).toBe('details/L06_card_1');expect(six.faceText).toBeUndefined();expect(six.name).toContain('漫画卡 06');expect(six.desc).toBeUndefined();
   view.cardBacksVisible=false;view.refreshInventoryPanel();
   expect((refresh.mock.calls[1][0] as any).find((i:any)=>i.itemId==='card_06').faceText).toBeUndefined();
   expect(r.getInventory().find(i=>i.itemId==='card_01')?.iconKey).toBe('details/L01_card_2');
@@ -1551,4 +1554,44 @@ it('双人旁观不能拖动碎片，单人拖动不再受旧边界限制',()=>{
   puzzle.open(book);piece=puzzle.node.getChildByName('board').getChildByName('piece');const start=piece.position.y;
   piece.emit(h.Node.EventType.TOUCH_START,{getUILocation:()=>({x:0,y:0})});piece.emit(h.Node.EventType.TOUCH_MOVE,{getUILocation:()=>({x:0,y:-2000})});
   expect(piece.position.y).toBe(start-2000);
+});
+
+describe('第十关九宫格统一陈列', () => {
+  it.each([{width:1280,height:720},{width:1950,height:900},{width:1024,height:768}])('视口 $width × $height：九张卡等大、同行同列对齐，正反面中心一致',box=>{
+    const h=harness();const config=configOf('10');
+    const ids=Array.from({length:9},(_,i)=>i+1);
+    const runtime=new LevelRuntime(config,{mode:'solo',restore:{
+      inventory:['board_ready',...ids.map(n=>`placed_10_${n}`)],revealed:[],
+      doneHotspots:ids.map(n=>`hs_a_card_slot_${n}`),wrongCount:0,stage:'cards',views:{A:'cards',B:'terminal_open'},
+    }});
+    const view=h.viewFor(runtime,config);view.originalSize={width:1521,height:1476};view.box=box;
+    view.boardLayer=new h.Node();view.hasBackdrop=true;
+    view.loadFrame=(key:string,done:any)=>{
+      const meta=JSON.parse(readFileSync(resolve(here,`../assets/levels/${key}.jpg.meta`),'utf8'));
+      const size=meta.subMetas.f9941.userData;
+      done({originalSize:{width:size.rawWidth,height:size.rawHeight}});
+    };
+    view.syncHotspots(runtime.getState().hotspots);view.syncRevealOverlays(runtime.getState(),false);
+    const rows=[[1,2,3],[6,5,4],[7,8,9]];
+    const expectedSize=mapRectIntoBox([0,0,330,330],view.originalSize,box);
+    const center=(n:number)=>{
+      const front=view.revealOverlayNodes.get(`hs_a_card_slot_${n}`);const size=front.getComponent(h.UITransform);
+      // 素材本身近似正方形。保留比例产生的尺寸误差控制在 0.5% 内。
+      expect(size.width/expectedSize.w).toBeGreaterThan(0.995);
+      expect(size.height/expectedSize.h).toBeGreaterThan(0.995);
+      expect(size.width).toBeLessThanOrEqual(expectedSize.w+1e-6);expect(size.height).toBeLessThanOrEqual(expectedSize.h+1e-6);
+      return {x:front.position.x+size.width/2,y:front.position.y+size.height/2};
+    };
+    for(const row of rows)for(const n of row)expect(center(n).y).toBeCloseTo(center(row[0]).y);
+    for(let col=0;col<3;col++)for(const row of rows)expect(center(row[col]).x).toBeCloseTo(center(rows[0][col]).x);
+    view.onHotspotClick('hs_a_backs');
+    for(const n of ids){
+      const node=view.hotspotNodes.get(`hs_a_card_slot_${n}`);const back=node.getChildByName('cardBack');const size=back.getComponent(h.UITransform);
+      expect(back.active).toBe(true);expect(size.width).toBeCloseTo(expectedSize.w);expect(size.height).toBeCloseTo(expectedSize.h);
+      expect(node.position.x+back.position.x).toBeCloseTo(center(n).x);expect(node.position.y+back.position.y).toBeCloseTo(center(n).y);
+      expect(view.revealOverlayNodes.get(`hs_a_card_slot_${n}`).active).toBe(false);
+    }
+    view.onHotspotClick('hs_a_backs');
+    for(const n of ids){expect(view.revealOverlayNodes.get(`hs_a_card_slot_${n}`).active).toBe(true);expect(view.hotspotNodes.get(`hs_a_card_slot_${n}`).getChildByName('cardBack').active).toBe(false);}
+  });
 });

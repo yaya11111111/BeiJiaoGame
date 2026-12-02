@@ -54,6 +54,8 @@ import type {
   LevelViewModel,
 } from './LevelRuntime';
 import { LevelRuntime } from './LevelRuntime';
+import { LevelSound } from './LevelSound';
+import { LevelAudioView } from './LevelAudioView';
 import { TrainView } from './TrainView';
 import { loadLevelImage } from './LevelAssetsView';
 import { DetailPopupView } from './DetailPopupView';
@@ -197,6 +199,9 @@ const BAG_BUTTON_SIZE = 84;
 @ccclass('LevelView')
 export class LevelView extends Component {
   private trainView: TrainView | null = null;
+  private levelAudio: LevelAudioView | null = null;
+  private levelSound: LevelSound | null = null;
+  sfxEnabled = true;
   @property({ tooltip: '关卡 ID：GUIDE 或 L01~L10' })
   levelId = 'GUIDE';
 
@@ -460,6 +465,7 @@ export class LevelView extends Component {
   private sync: LevelSync | null = null;
 
   start(): void {
+    this.levelAudio = new LevelAudioView(this.node, () => this.sfxEnabled);
     this.buildShell();
     const invoker = createWechatCloudInvoker();
     this.cloud = invoker ? new CloudApi(invoker) : null;
@@ -485,6 +491,8 @@ export class LevelView extends Component {
   onDestroy(): void {
     // 异步资源回调可能晚于节点析构返回；此后不能再访问已被 Cocos 清空的字段。
     this.disposed = true;
+    this.levelAudio?.dispose();
+    this.levelAudio = null;
     if (this.finishTimer !== null) clearTimeout(this.finishTimer);
     this.finishTimer = null;
     this.frameLoads.clear();
@@ -637,6 +645,8 @@ export class LevelView extends Component {
       // 双人用房间码当种子，两端随机彩蛋结果一致；单人每次进关重新抽
       seed: this.roomCode || `${this.levelId}:${Date.now()}`,
     });
+    this.levelSound = new LevelSound(config, cues => this.levelAudio?.play(cues));
+    this.levelSound.restore(this.runtime.getInventory().map(item => item.itemId));
     this.collectDetailKeys(config);
     if (config.levelId === 'GUIDE') {
       this.guideTutorial = new GuideTutorial(this.playMode, this.initialView);
@@ -683,6 +693,7 @@ export class LevelView extends Component {
       this.runtime.on('state:changed', (state) => this.applyState(state)),
       // 背包为双视角共享，远端入包也会触发，不按当前视角过滤。
       this.runtime.on('item:obtained', ({ item }) => {
+        this.levelSound?.pickup(item);
         this.itemNotice?.enqueue(item.name);
         this.rememberRouteFragment(item.itemId);
       }),
@@ -722,8 +733,38 @@ export class LevelView extends Component {
   }
 
   private onLevelSuccess(source: LevelEvents['level:success']['source']): void {
-    this.finishStartedAtMs = Date.now();
+    this.levelSound?.success();
     this.flash('通了！', COLOR.success);
+    if (this.levelId !== 'L07' || !this.routePuzzle) this.presentFinishMedia();
+    // 答题关在提交答案时已上报。
+    //
+    // 操作通关**两端都要上报**（2026-11-22 按 E 的真机反馈改）。以前只让「实际完成
+    // 操作的一端」报，理由是一份结算就够；但恢复进度后如果对面先完成，本机是
+    // `source === 'remote'`、一条都报不出去 —— 只要对面那条请求没落到服务端
+    // （超时 / 断网 / 切后台），这一局的 cleared、双人榜和搭档档案就全空了。
+    //
+    // 重复提交不会双写：C 的 `claimRun` 按 `room.startedAt` 抢首结算权，
+    // 后到的那条只做幂等返回。两端的 `elapsedSec` 也一致 —— 远端 result 里带着
+    // 通关那一端的用时，`applyRemoteResult` 会先把它写进本地再 `succeed()`。
+    if (!this.config?.puzzle && !this.successReported) {
+      this.successReported = true;
+      this.reportSubmit();
+    }
+    // 列车已通关、计时已停止；关闭拼图窗口后再进入 E 的结算页。
+    if (this.levelId === 'L07' && this.routePuzzle) {
+      for (const item of this.runtime?.getReview().collectedItems ?? []) this.rememberRouteFragment(item.itemId);
+      this.openRoutePuzzle(() => { this.presentFinishMedia(); this.notifyFinish(); });
+    } else this.notifyFinish();
+  }
+
+  /** 拼图关闭后展示正反面和结束对话，延迟回调只作用于当前局次。 */
+  private presentFinishMedia(): void {
+    this.finishStartedAtMs = Date.now();
+    const runtime = this.runtime;
+    const generation = runtime?.getRunGeneration();
+    const later = (callback: () => void, delay: number) => this.scheduleOnce(() => {
+      if (!this.disposed && this.runtime === runtime && runtime?.getRunGeneration() === generation && runtime?.getStatus() === 'success') callback();
+    }, delay);
     // 通关收尾画面。**要在这里弹，不能在点击那支弹**：双人时对面是收到
     // result 事件后自己 succeed 的，那条路不经过 onHotspotClick，
     // 只有这里单人和双人才都会走到。
@@ -745,9 +786,9 @@ export class LevelView extends Component {
       if (!firstDetail) {
         this.detailPopup?.open(card.front);
       } else {
-        this.scheduleOnce(() => this.detailPopup?.open(card.front), firstHold);
+        later(() => this.detailPopup?.open(card.front), firstHold);
       }
-      this.scheduleOnce(() => this.detailPopup?.open(card.back), firstHold + cardHold);
+      later(() => this.detailPopup?.open(card.back), firstHold + cardHold);
     }
     const closing = this.config?.closingText;
     if (closing) {
@@ -756,40 +797,11 @@ export class LevelView extends Component {
         this.runtime?.say(closing);
       };
       const imagesHold = this.finishImagesHoldSec();
-      if (imagesHold > 0) this.scheduleOnce(showClosing, imagesHold);
+      if (imagesHold > 0) later(showClosing, imagesHold);
       else showClosing();
     }
-    // 答题关在提交答案时已上报。
-    //
-    // 操作通关**两端都要上报**（2026-11-22 按 E 的真机反馈改）。以前只让「实际完成
-    // 操作的一端」报，理由是一份结算就够；但恢复进度后如果对面先完成，本机是
-    // `source === 'remote'`、一条都报不出去 —— 只要对面那条请求没落到服务端
-    // （超时 / 断网 / 切后台），这一局的 cleared、双人榜和搭档档案就全空了。
-    //
-    // 重复提交不会双写：C 的 `claimRun` 按 `room.startedAt` 抢首结算权，
-    // 后到的那条只做幂等返回。两端的 `elapsedSec` 也一致 —— 远端 result 里带着
-    // 通关那一端的用时，`applyRemoteResult` 会先把它写进本地再 `succeed()`。
-    if (!this.config?.puzzle && !this.successReported) {
-      this.successReported = true;
-      this.reportSubmit();
-    }
-    // 列车已通关、计时已停止；关闭拼图窗口后再进入 E 的结算页。
-    if (this.levelId === 'L07' && this.routePuzzle) {
-      for (const item of this.runtime?.getReview().collectedItems ?? []) this.rememberRouteFragment(item.itemId);
-      this.openRoutePuzzle(() => this.notifyFinish());
-    } else this.notifyFinish();
   }
 
-  /**
-   * 把结果递给外层。**必须是这两个事件处理里的最后一步。**
-   *
-   * 顺序上 runtime 发完 level:success / level:failed 之后紧接着还会发一次
-   * state:changed（见 LevelRuntime.succeed / tick），所以外层不能在这个回调里
-   * 就地拆掉关卡节点 —— 那样 applyState 会在一棵已经拆掉的树上重绘。
-   * 要拆就排到下一帧，LevelMountView 就是这么做的。
-   *
-   * 回调抛错只记日志：外层的问题不该让关卡自己炸掉。
-   */
   private notifyFinish(): void {
     const runtime = this.runtime;
     const callback = this.onFinish;
@@ -819,6 +831,7 @@ export class LevelView extends Component {
     // 关卡结束、或者换了画面（切视角 / 换场景），输入面板就该收起来：
     // 前者别盖在结算页上，后者那台装置已经不在当前画面上了。
     // 顺序要在 applyInputSpec 之前 —— 收起密码门后它会把关卡自己的输入控件重新配回来
+    this.levelAudio?.setTrain(state.status === 'playing' && !!state.train?.running && state.currentView === 'A');
     const sceneKey = this.sceneKeyOf(state);
     const viewChanged = sceneKey !== this.renderedSceneKey;
     if (state.status !== 'playing' || state.awaitingResult || viewChanged) {
@@ -1343,6 +1356,7 @@ export class LevelView extends Component {
    * 每秒来一次也不会重播。
    */
   private onHotspotUsed(event: HotspotUsedEvent): void {
+    this.levelSound?.used(event.nodeId, event.produced, this.runtime?.getInventory().map(item => item.itemId) ?? []);
     // 双人时对面视角的操作也会同步过来；那台装置不在我这张图上，不该在我这里播
     if (event.viewId !== this.runtime?.getCurrentView()) return;
     const hotspot = this.hotspotConfigs.get(event.nodeId);
@@ -2053,11 +2067,16 @@ export class LevelView extends Component {
     const cardId = controlConfig?.scene === 'cards'
       ? controlConfig.acceptedItems?.find(id => /^card_[0-9]{2}$/.test(id)) : undefined;
     if (cardId) {
+      // 正反面共用同一个展示矩形；原图热点仍保留原来的点击范围。
+      const displayRect = controlConfig?.revealOverlay?.rect;
+      const display = displayRect ? mapRectIntoBox(displayRect, this.originalSize, this.box) : null;
+      const cw = display?.w ?? w * 0.78, ch = display?.h ?? h * 0.78;
+      const cardX = display ? display.x + cw / 2 - node.position.x : w / 2;
+      const cardY = display ? display.y + ch / 2 - node.position.y : h / 2;
       let card = node.getChildByName('placedCard');
       if (spot.done && !card && !controlConfig?.revealOverlay) {
-        const cw = w * 0.78, ch = h * 0.78;
         card = uiNode('placedCard', node, cw, ch, 0.5, 0.5);
-        card.setPosition(w / 2, h / 2, 0);
+        card.setPosition(cardX, cardY, 0);
         const g = card.addComponent(Graphics);
         g.fillColor = new Color(245, 239, 220, 255); g.roundRect(-cw / 2, -ch / 2, cw, ch, 6); g.fill();
         g.strokeColor = new Color(154, 144, 119, 255); g.lineWidth = 2; g.roundRect(-cw / 2, -ch / 2, cw, ch, 6); g.stroke();
@@ -2067,8 +2086,7 @@ export class LevelView extends Component {
       if (card) card.active = spot.done && !this.cardBacksVisible;
       let back = node.getChildByName('cardBack');
       if (spot.done && this.cardBacksVisible && !back) {
-        const cw = w * 0.78, ch = h * 0.78;
-        back = uiNode('cardBack', node, cw, ch, 0.5, 0.5); back.setPosition(w / 2, h / 2, 0);
+        back = uiNode('cardBack', node, cw, ch, 0.5, 0.5); back.setPosition(cardX, cardY, 0);
         const g = back.addComponent(Graphics);
         g.fillColor = new Color(245, 239, 220, 255); g.roundRect(-cw/2,-ch/2,cw,ch,6);g.fill();
         g.strokeColor = new Color(142, 160, 113, 255);g.lineWidth=3;g.roundRect(-cw/2,-ch/2,cw,ch,6);g.stroke();
@@ -2822,6 +2840,7 @@ export class LevelView extends Component {
 
     const result = runtime.click(nodeId);
     if (result.ok) {
+      if (result.effect === 'inspected') this.levelSound?.inspect(nodeId);
       this.guideTutorial?.recordHotspot(nodeId, runtime.getCurrentView());
       // 点到「使用类」装置 → 按它的输入方式弹面板。
       // 弹哪个由运行时给（useInput），界面不猜
@@ -2970,6 +2989,9 @@ export class LevelView extends Component {
    */
   private onRestartClick(): void {
     this.cardBacksVisible = false;
+    this.levelAudio?.cancel();
+    this.levelAudio?.setTrain(false);
+    this.levelSound?.reset();
     this.guideTutorial?.reset();
     this.cancelHintPress();
     this.hintHistory?.close();

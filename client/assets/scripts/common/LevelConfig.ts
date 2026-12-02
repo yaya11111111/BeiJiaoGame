@@ -959,7 +959,8 @@ export function parseLevelConfig(raw: unknown, fallbackId = '<未知关卡>'): L
         (hs) => hs.completes || hs.nodeId === finishSubmitNodeId,
       ),
     );
-    if (!hasFinishHotspot) {
+    // 列车机关由运行时抵达终点触发成功，不依赖普通通关热点。
+    if (!hasFinishHotspot && config.mechanic !== 'campusTrain') {
       throw new LevelConfigError(
         levelId,
         'finishCard 要配合通关热点（completes: true 或 puzzle.submitNodeId）用 —— ' +

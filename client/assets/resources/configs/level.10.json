@@ -739,10 +739,10 @@
             "mode": "sprite",
             "fit": "contain",
             "rect": [
-              111,
-              106,
-              362,
-              328
+              127,
+              125,
+              330,
+              330
             ]
           },
           "inspectDoneKey": "details/L01_card_2"
@@ -774,10 +774,10 @@
             "mode": "sprite",
             "fit": "contain",
             "rect": [
-              588,
-              146,
-              346,
-              288
+              595,
+              125,
+              330,
+              330
             ]
           },
           "inspectDoneKey": "details/L02_card_2"
@@ -809,10 +809,10 @@
             "mode": "sprite",
             "fit": "contain",
             "rect": [
-              1038,
-              152,
-              337,
-              285
+              1062,
+              125,
+              330,
+              330
             ]
           },
           "inspectDoneKey": "details/L03_card_2"
@@ -839,7 +839,19 @@
           "consumes": [
             "card_06"
           ],
-          "successText": "第6张卡已归位。"
+          "successText": "第6张卡已归位。",
+          "revealOverlay": {
+            "assetKey": "details/L06_card_2",
+            "mode": "sprite",
+            "fit": "contain",
+            "rect": [
+              127,
+              573,
+              330,
+              330
+            ]
+          },
+          "inspectDoneKey": "details/L06_card_2"
         },
         {
           "nodeId": "hs_a_card_slot_5",
@@ -868,10 +880,10 @@
             "mode": "sprite",
             "fit": "contain",
             "rect": [
-              588,
-              575,
-              334,
-              325
+              595,
+              573,
+              330,
+              330
             ]
           },
           "inspectDoneKey": "details/L05_card_2"
@@ -903,10 +915,10 @@
             "mode": "sprite",
             "fit": "contain",
             "rect": [
-              1042,
-              571,
-              373,
-              331
+              1062,
+              573,
+              330,
+              330
             ]
           },
           "inspectDoneKey": "details/L04_card_2"
@@ -933,7 +945,19 @@
           "placeholderLabel": "展板卡槽",
           "consumes": [
             "card_07"
-          ]
+          ],
+          "revealOverlay": {
+            "assetKey": "details/L07_card_2",
+            "mode": "sprite",
+            "fit": "contain",
+            "rect": [
+              127,
+              1037,
+              330,
+              330
+            ]
+          },
+          "inspectDoneKey": "details/L07_card_2"
         },
         {
           "nodeId": "hs_a_card_slot_8",
@@ -957,7 +981,19 @@
           "consumes": [
             "card_08"
           ],
-          "successText": "第8张卡已归位。"
+          "successText": "第8张卡已归位。",
+          "revealOverlay": {
+            "assetKey": "details/L08_card_2",
+            "mode": "sprite",
+            "fit": "contain",
+            "rect": [
+              595,
+              1037,
+              330,
+              330
+            ]
+          },
+          "inspectDoneKey": "details/L08_card_2"
         },
         {
           "nodeId": "hs_a_card_slot_9",
@@ -981,7 +1017,19 @@
           "placeholderLabel": "展板卡槽",
           "consumes": [
             "card_09"
-          ]
+          ],
+          "revealOverlay": {
+            "assetKey": "details/L09_card_2",
+            "mode": "sprite",
+            "fit": "contain",
+            "rect": [
+              1062,
+              1037,
+              330,
+              330
+            ]
+          },
+          "inspectDoneKey": "details/L09_card_2"
         },
         {
           "nodeId": "hs_a_take_card10",
@@ -1449,26 +1497,36 @@
     "card_06": {
       "name": "漫画卡 06《校园时光》",
       "hidden": false,
-      "backText": "站"
+      "backText": "站",
+      "iconKey": "details/L06_card_2",
+      "backIconKey": "details/L06_card_1"
     },
     "card_07": {
       "name": "漫画卡 07《校园小列车》",
       "hidden": false,
-      "backText": "终"
+      "backText": "终",
+      "iconKey": "details/L07_card_2",
+      "backIconKey": "details/L07_card_1"
     },
     "card_08": {
       "name": "漫画卡 08《团队接力》",
       "hidden": false,
-      "backText": "有"
+      "backText": "有",
+      "iconKey": "details/L08_card_2",
+      "backIconKey": "details/L08_card_1"
     },
     "card_09": {
       "name": "漫画卡 09《社团工作台》",
       "hidden": false,
-      "backText": "答"
+      "backText": "答",
+      "iconKey": "details/L09_card_2",
+      "backIconKey": "details/L09_card_1"
     },
     "card_10": {
       "name": "漫画卡 10《一起连接》",
-      "backText": "案"
+      "backText": "案",
+      "iconKey": "details/L10_card_2",
+      "backIconKey": "details/L10_card_1"
     },
     "basement_key": {
       "name": "地下室铜钥匙",
@@ -1652,5 +1710,10 @@
   "rewards": {
     "progress": []
   },
-  "_nodeNote": "第 10 关是最后一关，**不解锁任何地图节点**（`progress` 空数组）。client/tests/levelPlaythrough.test.ts 的“解锁的节点就是 E 地图上下一关那一站”会拿 `MAP_NODES` 的下一项比 —— L10 后面没有下一关，期望值就是 null，所以空数组是对的。"
+  "_nodeNote": "第 10 关是最后一关，**不解锁任何地图节点**（`progress` 空数组）。client/tests/levelPlaythrough.test.ts 的“解锁的节点就是 E 地图上下一关那一站”会拿 `MAP_NODES` 的下一项比 —— L10 后面没有下一关，期望值就是 null，所以空数组是对的。",
+  "finishCard": {
+    "front": "details/L10_card_2",
+    "back": "details/L10_card_1",
+    "holdSec": 1.2
+  }
 }
