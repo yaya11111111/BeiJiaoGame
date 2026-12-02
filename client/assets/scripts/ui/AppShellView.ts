@@ -6,7 +6,6 @@ import {
   Color,
   Component,
   EditBox,
-  EventMouse,
   EventTouch,
   Graphics,
   ImageAsset,
@@ -423,7 +422,6 @@ export class AppShellView extends Component {
     this.root.on(Node.EventType.TOUCH_MOVE, this.onPageTouchMove, this, true);
     this.root.on(Node.EventType.TOUCH_END, this.onPageTouchEnd, this, true);
     this.root.on(Node.EventType.TOUCH_CANCEL, this.onPageTouchEnd, this, true);
-    this.root.on(Node.EventType.MOUSE_WHEEL, this.onPageMouseWheel, this);
     this.syncLayout();
     this.render();
   }
@@ -1066,12 +1064,6 @@ export class AppShellView extends Component {
 
   private changeMapZoom(delta: number): void {
     this.setMapZoom(this.mapZoom + delta);
-  }
-
-  private onPageMouseWheel(event: EventMouse): void {
-    if (this.state.page !== 'ranking') return;
-    const maxScroll = Math.max(0, this.rankingEntries.length - 5);
-    this.scrollRanking(event.getScrollY() > 0 ? -1 : 1, maxScroll);
   }
 
   private onPageTouchStart(event: EventTouch): void {
@@ -3551,16 +3543,6 @@ export class AppShellView extends Component {
         this.text(names.join(' / ') + (isMe ? '（我）' : ''), 512, y, 18, isMe ? C.blueDeep : C.ink, 470, 'LEFT', true);
         this.text(formatTime(entry.timeSec), 1030, y, 17, C.ink, 110, 'LEFT');
       });
-
-    const rowMax = Math.max(0, this.rankingEntries.length - 5);
-    if (rowMax > 0) {
-      this.roundRect(this.root!, 4, 220, 1182, 180, new Color(232, 224, 208, 255), new Color(0, 0, 0, 0), 2);
-      const thumbHeight = Math.max(36, 220 * 5 / this.rankingEntries.length);
-      const thumbY = 180 + (220 - thumbHeight) * (1 - this.rankingScrollRow / rowMax);
-      this.roundRect(this.root!, 4, thumbHeight, 1182, thumbY, C.blueDeep, new Color(0, 0, 0, 0), 2);
-      this.button('▲', 1184, 424, 28, 24, () => this.scrollRanking(-1, rowMax), C.paper, C.ink);
-      this.button('▼', 1184, 164, 28, 24, () => this.scrollRanking(1, rowMax), C.paper, C.ink);
-    }
 
     this.textButton('刷新榜单', 1150, 70, 120, 32, () => {
       void this.loadRanking(this.rankingLevelId);
