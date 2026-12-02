@@ -363,6 +363,7 @@ export class AppShellView extends Component {
   private rankingNotice = '';
   private rankingScrollRow = 0;
   private rankingTouchStartY = 0;
+  private rankingScrollStartRow = 0;
   private partnerPage = 0;
   private partnerTouchStartX = 0;
   private invitedPartnerId = '';
@@ -715,9 +716,6 @@ export class AppShellView extends Component {
     this.cardPanel(642, cardY, 560, cardH, new Color(255, 252, 246, 255));
     this.text('联机房间', 676, 466, 25, C.ink, 220, 'LEFT', true);
     this.text(room ? room.inviteCode : '------', 676, 428, 20, room ? C.blueDeep : C.muted, 140, 'LEFT', true);
-    if (room) {
-      this.button('复制房间码', 859, 428, 128, 34, () => this.copyRoomCode(room.inviteCode), C.white, C.blueDeep);
-    }
 
     const players = room?.players || [];
     const host = players.filter((player) => player.viewId === 'A')[0];
@@ -781,7 +779,7 @@ export class AppShellView extends Component {
     if (!player) {
       this.dashedRect(x, y, width, height, new Color(194, 202, 211, 255));
       if (inviteable) {
-        this.button('邀请好友加入', x + width / 2, y + height / 2, 240, 46, () => this.openPartnerInviteForRoom(), C.white, C.blueDeep);
+        this.button('邀请好友加入', x + width / 2, y + height / 2, 240, 46, () => this.shareRoomInviteFromRoom(), C.white, C.blueDeep);
         return;
       }
       this.text('+', x + width / 2, y + 54, 24, C.muted, 40, 'CENTER');
@@ -1094,6 +1092,7 @@ export class AppShellView extends Component {
     } else if (this.state.page === 'ranking' && point.y >= 180 && point.y <= 470) {
       this.gesturePage = 'ranking';
       this.rankingTouchStartY = point.y;
+      this.rankingScrollStartRow = this.rankingScrollRow;
     } else if (this.state.page === 'partners' && point.y >= 160 && point.y <= 520) {
       this.gesturePage = 'partners';
       this.partnerTouchStartX = x;
@@ -1104,11 +1103,14 @@ export class AppShellView extends Component {
     if (this.state.page === 'map') this.onMapTouchMove(event);
     if (this.gesturePage === 'ranking' && this.state.page === 'ranking') {
       const y = this.pageTouchPoint(event).y;
-      const dy = y - this.rankingTouchStartY;
-      if (Math.abs(dy) >= 30) {
-        this.rankingTouchStartY = y;
+      const dy = this.rankingTouchStartY - y;
+      if (Math.abs(dy) >= 6) {
         const maxScroll = Math.max(0, this.rankingEntries.length - 5);
-        this.scrollRanking(dy > 0 ? -1 : 1, maxScroll);
+        const target = Math.max(0, Math.min(maxScroll, this.rankingScrollStartRow + Math.round(dy / 46)));
+        if (target !== this.rankingScrollRow) {
+          this.rankingScrollRow = target;
+          this.render();
+        }
       }
     }
   }
@@ -1129,6 +1131,7 @@ export class AppShellView extends Component {
       this.render();
       return;
     }
+    if (gesture === 'ranking') return;
     const startY = gesture === 'collection'
       ? this.collectionTouchStartY
       : gesture === 'records'
@@ -3378,6 +3381,16 @@ export class AppShellView extends Component {
     void this.loadRanking(levelId, true);
   }
 
+  private shareRoomInviteFromRoom(): void {
+    const code = this.state.room?.inviteCode || '';
+    if (!code) return;
+    const shared = this.shareRoomInvite(code, '好友');
+    this.noticeText = shared
+      ? '邀请已发出，等好友点开卡片加入。'
+      : '房间码 ' + code + '，当前环境不能分享，请手动发给好友。';
+    this.render();
+  }
+
   private openPartnerInviteForRoom(): void {
     this.inviteReturnToRoom = true;
     this.openPartners();
@@ -3824,7 +3837,7 @@ export class AppShellView extends Component {
     this.text('个人资料', profileX + 32, profileY + profileH - 42, 22, C.ink, 180, 'LEFT', true);
     const avatarX = profileX + 86;
     const avatarY = profileY + profileH - 142;
-    this.drawProfileAvatar(avatarX, avatarY, 48, profile?.nickname || '我', profile?.avatarUrl);
+    this.drawAvatarCircle(avatarX, avatarY, 48, profile?.nickname || '我', profile?.avatarUrl, C.yellow);
     this.drawCameraBadge(avatarX - 34, avatarY - 34);
     this.button('', avatarX, avatarY, 112, 112, () => {
       this.chooseProfileAvatar();
