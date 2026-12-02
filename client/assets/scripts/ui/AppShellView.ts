@@ -6,6 +6,7 @@ import {
   Color,
   Component,
   EditBox,
+  EventMouse,
   EventTouch,
   Graphics,
   ImageAsset,
@@ -422,6 +423,7 @@ export class AppShellView extends Component {
     this.root.on(Node.EventType.TOUCH_MOVE, this.onPageTouchMove, this, true);
     this.root.on(Node.EventType.TOUCH_END, this.onPageTouchEnd, this, true);
     this.root.on(Node.EventType.TOUCH_CANCEL, this.onPageTouchEnd, this, true);
+    this.root.on(Node.EventType.MOUSE_WHEEL, this.onPageMouseWheel, this);
     this.syncLayout();
     this.render();
   }
@@ -965,6 +967,15 @@ export class AppShellView extends Component {
     // 地图页不再单独占一行标题，横屏内容区把空间尽量留给底图。
     this.drawCampusMap(20, 8, 1240, 628);
     this.ensureMapEggHotspot();
+    this.drawMapZoomControls();
+  }
+
+  private drawMapZoomControls(): void {
+    this.button('+', 1226, 576, 40, 40, () => this.changeMapZoom(0.25), C.paper, C.ink);
+    this.button('−', 1226, 526, 40, 40, () => this.changeMapZoom(-0.25), C.paper, C.ink);
+    if (this.mapZoom > 1) {
+      this.button('1:1', 1226, 476, 40, 32, () => this.setMapZoom(1), C.paper, C.ink);
+    }
   }
 
   private drawCampusMap(x: number, y: number, w: number, h: number): void {
@@ -1064,6 +1075,12 @@ export class AppShellView extends Component {
 
   private changeMapZoom(delta: number): void {
     this.setMapZoom(this.mapZoom + delta);
+  }
+
+  private onPageMouseWheel(event: EventMouse): void {
+    if (this.state.page !== 'map') return;
+    const point = event.getUILocation();
+    this.zoomMapAt(this.mapZoom + (event.getScrollY() > 0 ? 0.18 : -0.18), point.x, point.y);
   }
 
   private onPageTouchStart(event: EventTouch): void {
