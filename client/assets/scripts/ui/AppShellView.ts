@@ -1607,6 +1607,24 @@ export class AppShellView extends Component {
     }, state);
   }
 
+  /** 把本机已经触发过的地图彩蛋补传云端，老用户换设备也能恢复。 */
+  private syncLocalMapEggsToCloud(): void {
+    if (!this.cloudApi || this.state.completedAchievementIds.length === 0) return;
+    const byLevel = new Map<string, Array<{ eggId: string; title: string }>>();
+    for (const id of this.state.completedAchievementIds) {
+      const region = getMapRegions(this.state).filter((item) => item.interactionId === id)[0];
+      const entry = this.state.collection.filter((item) => item.id === id)[0];
+      if (!region || !entry) continue;
+      const list = byLevel.get(region.levelId) || [];
+      list.push({ eggId: id, title: entry.title });
+      byLevel.set(region.levelId, list);
+    }
+    byLevel.forEach((eggs, levelId) => {
+      void this.cloudApi!.call('library.add', { levelId, clues: [], eggs })
+        .catch((error) => console.warn('[AppShellView] 地图彩蛋补传失败', levelId, error));
+    });
+  }
+
   private persistMapEggs(): void {
     try {
       this.store.write(MAP_EGG_STORE, JSON.stringify(this.state.completedAchievementIds));
@@ -4635,6 +4653,7 @@ export class AppShellView extends Component {
       const library = mergePlayerLibraries(this.state.library, libraryFromUnknown(remote));
       this.state = applyPlayerLibrary(this.state, library);
       this.state = this.restoreMapEggsFromLibrary(this.state);
+      this.syncLocalMapEggsToCloud();
       this.persistLibrary(library);
       if (this.state.page === 'collection' || this.state.page === 'map') this.render();
     } catch (error) {
