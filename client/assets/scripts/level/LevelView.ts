@@ -54,7 +54,9 @@ import type {
   LevelViewModel,
 } from './LevelRuntime';
 import { LevelRuntime } from './LevelRuntime';
+import type { InventoryItem } from './LevelRuntime';
 import { LevelSound } from './LevelSound';
+import type { SoundCue } from './LevelSound';
 import { LevelAudioView } from './LevelAudioView';
 import { TrainView } from './TrainView';
 import { loadLevelImage } from './LevelAssetsView';
@@ -66,6 +68,7 @@ import { UsePanelView } from './UsePanelView';
 import { INVENTORY_PANEL_W, InventoryPanelView } from './InventoryPanelView';
 import { ItemNoticeView } from './ItemNoticeView';
 import { RoutePuzzleView } from './RoutePuzzleView';
+import { GuideStory } from './GuideStory';
 import { GuideTutorial, GUIDE_OPENING_INSTRUCTION } from './GuideTutorial';
 import { GuideTutorialView } from './GuideTutorialView';
 import { HintHistoryView } from './HintHistoryView';
@@ -199,8 +202,14 @@ const BAG_BUTTON_SIZE = 84;
 @ccclass('LevelView')
 export class LevelView extends Component {
   private trainView: TrainView | null = null;
+  modalHost:Node|null=null;
+  isDetailOpen():boolean{return this.detailPopup?.isOpen()??false;}
+  private guideStory: GuideStory | null = null;
   private levelAudio: LevelAudioView | null = null;
   private levelSound: LevelSound | null = null;
+  private pendingCardCues:SoundCue[]=[];
+  private soundView:ViewId|null=null;
+  private detailSounds=new Map<string,()=>void>();
   sfxEnabled = true;
   @property({ tooltip: '关卡 ID：GUIDE 或 L01~L10' })
   levelId = 'GUIDE';
@@ -466,6 +475,7 @@ export class LevelView extends Component {
 
   start(): void {
     this.levelAudio = new LevelAudioView(this.node, () => this.sfxEnabled);
+    void this.levelAudio.prepare('C01');void this.levelAudio.prepare('C02');void this.levelAudio.prepare('C05');
     this.buildShell();
     const invoker = createWechatCloudInvoker();
     this.cloud = invoker ? new CloudApi(invoker) : null;
@@ -479,7 +489,7 @@ export class LevelView extends Component {
       this.openHintHistory();
     }
     // 核心不起定时器，时间由这里推进 —— 否则单测就得等真实时间
-    this.runtime?.tick(dt, this.autoHintsEnabled && !this.detailPopup?.isOpen() &&
+    if (!this.guideStory?.isOpening) this.runtime?.tick(dt, this.autoHintsEnabled && !this.detailPopup?.isOpen() &&
       !this.stampAnimNode && !this.routePuzzle?.isOpen() && !this.hintHistory?.isOpen() && this.dialogDragY === null);
     this.sync?.tick(dt, this.isAwaitingResult());
     const train = this.runtime?.getTrainModel();
@@ -539,14 +549,14 @@ export class LevelView extends Component {
 
   /** 挂载层按收尾时长交接结算。通关时已停止计时。 */
   finishTotalHoldSec(): number {
-    const closing = this.config?.closingText ? CLOSING_TEXT_HOLD_SEC : 0;
+    const closing = this.levelId === 'GUIDE' && this.config?.closingDialogue?.length ? 0 : this.config?.closingText ? CLOSING_TEXT_HOLD_SEC : 0;
     return Math.max(this.finishImagesHoldSec() + closing, this.itemNotice?.remainingSec() ?? 0);
   }
 
   /** 云端请求与收尾动画同时进行，挂载层只等待尚未展示完的部分。 */
   finishRemainingHoldSec(): number {
     const elapsed = this.finishStartedAtMs === null ? 0 : Math.max(0, (Date.now() - this.finishStartedAtMs) / 1000);
-    const closing = this.config?.closingText ? CLOSING_TEXT_HOLD_SEC : 0;
+    const closing = this.levelId === 'GUIDE' && this.config?.closingDialogue?.length ? 0 : this.config?.closingText ? CLOSING_TEXT_HOLD_SEC : 0;
     return Math.max(0, this.finishImagesHoldSec() + closing - elapsed, this.itemNotice?.remainingSec() ?? 0);
   }
 
@@ -645,10 +655,17 @@ export class LevelView extends Component {
       // 双人用房间码当种子，两端随机彩蛋结果一致；单人每次进关重新抽
       seed: this.roomCode || `${this.levelId}:${Date.now()}`,
     });
-    this.levelSound = new LevelSound(config, cues => this.levelAudio?.play(cues));
+    this.levelSound = new LevelSound(config, cues => {
+      const immediate=cues.filter(cue=>cue.key!=='C02'||!config.finishCard);
+      this.pendingCardCues.push(...cues.filter(cue=>cue.key==='C02'&&!!config.finishCard));
+      this.levelAudio?.play(immediate);
+    });
     this.levelSound.restore(this.runtime.getInventory().map(item => item.itemId));
     this.collectDetailKeys(config);
+    if(config.levelId==='L10'){void this.levelAudio?.prepare('L10-01');void this.levelAudio?.prepare('L10-02');}
     if (config.levelId === 'GUIDE') {
+      this.guideStory = new GuideStory(config.openingDialogue ?? [], config.closingDialogue ?? []);
+      if (!this.resume) this.guideStory.start('opening');
       this.guideTutorial = new GuideTutorial(this.playMode, this.initialView);
       for (const eggId of this.runtime.getActiveEggIds()) this.guideTutorial.recordEggFound(eggId);
       this.guideTutorialView = new GuideTutorialView(this.node, () => {
@@ -691,9 +708,9 @@ export class LevelView extends Component {
 
     this.unsubs.push(
       this.runtime.on('state:changed', (state) => this.applyState(state)),
-      // 背包为双视角共享，远端入包也会触发，不按当前视角过滤。
+      // 背包同步给两端；拾取音效只归实际操作所属视角。
       this.runtime.on('item:obtained', ({ item }) => {
-        this.levelSound?.pickup(item);
+        this.playPickupSound(item);
         this.itemNotice?.enqueue(item.name);
         this.rememberRouteFragment(item.itemId);
       }),
@@ -733,9 +750,11 @@ export class LevelView extends Component {
   }
 
   private onLevelSuccess(source: LevelEvents['level:success']['source']): void {
-    this.levelSound?.success();
+    if(this.runtime?.getCurrentView()===this.finishSoundView())this.levelSound?.success();
     this.flash('通了！', COLOR.success);
-    if (this.levelId !== 'L07' || !this.routePuzzle) this.presentFinishMedia();
+    const closingStory = this.guideStory?.start('closing') ?? false;
+    if (closingStory) this.runtime?.say(this.guideStory!.text);
+    else if (this.levelId !== 'L07' || !this.routePuzzle) this.presentFinishMedia();
     // 答题关在提交答案时已上报。
     //
     // 操作通关**两端都要上报**（2026-11-22 按 E 的真机反馈改）。以前只让「实际完成
@@ -750,6 +769,7 @@ export class LevelView extends Component {
       this.successReported = true;
       this.reportSubmit();
     }
+    if (closingStory) return;
     // 列车已通关、计时已停止；关闭拼图窗口后再进入 E 的结算页。
     if (this.levelId === 'L07' && this.routePuzzle) {
       for (const item of this.runtime?.getReview().collectedItems ?? []) this.rememberRouteFragment(item.itemId);
@@ -783,11 +803,10 @@ export class LevelView extends Component {
       // 两面都先起加载，翻面时才不会空一下
       this.loadFrame(card.front, () => {});
       this.loadFrame(card.back, () => {});
-      if (!firstDetail) {
-        this.detailPopup?.open(card.front);
-      } else {
-        later(() => this.detailPopup?.open(card.front), firstHold);
-      }
+      const showFront=()=>this.detailPopup?.open(card.front,undefined,undefined,()=>{
+        const cues=this.pendingCardCues;this.pendingCardCues=[];this.levelAudio?.play(cues);
+      });
+      if (!firstDetail) showFront();else later(showFront,firstHold);
       later(() => this.detailPopup?.open(card.back), firstHold + cardHold);
     }
     const closing = this.config?.closingText;
@@ -826,7 +845,22 @@ export class LevelView extends Component {
 
   // ---------------------------------------------------------------- 渲染
 
+  private setSoundView(view:ViewId):void {
+    if(this.soundView!==null&&this.soundView!==view){this.levelAudio?.cancel();this.detailSounds.clear();this.pendingCardCues=[];}
+    this.soundView=view;
+  }
+  private playPickupSound(item:InventoryItem):void {
+    const view=(['A','B'] as ViewId[]).find(v=>this.config?.views[v].hotspots.some(h=>h.nodeId===item.fromNodeId))
+      ??(item.fromNodeId==='train_finish'?'A':undefined);
+    if(view&&view===this.runtime?.getCurrentView())this.levelSound?.pickup(item);
+  }
+  private finishSoundView():ViewId {
+    if(this.levelId==='L07')return 'A';
+    const submit=this.config?.puzzle?.submitNodeId;
+    return (['A','B'] as ViewId[]).find(v=>this.config?.views[v].hotspots.some(h=>h.completes||!!submit&&h.nodeId===submit))??this.initialView;
+  }
   private applyState(state: LevelViewModel): void {
+    this.setSoundView(state.currentView);
     if (this.routePuzzle) for (const item of state.inventory) this.rememberRouteFragment(item.itemId);
     // 关卡结束、或者换了画面（切视角 / 换场景），输入面板就该收起来：
     // 前者别盖在结算页上，后者那台装置已经不在当前画面上了。
@@ -1171,8 +1205,7 @@ export class LevelView extends Component {
     }
     const key = this.detailKeys.get(nodeId);
     if (key) {
-      if (hotspot?.detailRect) this.detailPopup?.open(key, hotspot.detailAnimation, hotspot.detailRect);
-      else this.detailPopup?.open(key, hotspot?.detailAnimation);
+      this.detailPopup?.open(key,hotspot?.detailAnimation,hotspot?.detailRect,()=>{const play=this.detailSounds.get(nodeId);this.detailSounds.delete(nodeId);play?.();this.levelSound?.inspect(nodeId);});
     }
   }
 
@@ -1189,15 +1222,19 @@ export class LevelView extends Component {
    */
   private playStampAnimation(anim: StampAnimationConfig): void {
     this.closeStampAnimation();
-    const layer = uiNode('stampAnim', this.node, this.box.width, this.box.height, 0.5, 0.5);
+    const layer = uiNode('stampAnim', this.modalHost??this.node, this.box.width, this.box.height, 0.5, 0.5);
     this.stampAnimNode = layer;
 
     // 透明挡板：动画期间不让玩家点到下面的热点；结果出来后再由结果层接管点击
     const blocker = uiNode('blocker', layer, this.box.width, this.box.height, 0.5, 0.5);
     blocker.on(Node.EventType.TOUCH_END, () => {}, this);
 
-    if (anim.stageKey) this.playStageStamp(anim, layer);
-    else this.playSceneStamp(anim, layer);
+    const start=()=>{
+      if(this.disposed||this.stampAnimNode!==layer||!layer.isValid)return;
+      if(anim.stageKey)this.playStageStamp(anim,layer);else this.playSceneStamp(anim,layer);
+    };
+    // 动画开始前备好音频，落章帧只负责播放，不等待加载。
+    if(this.levelAudio)void this.levelAudio.prepare('C06').then(start);else start();
   }
 
   /** 直接盖在当前场景上（坐标用背景原图坐标） */
@@ -1274,6 +1311,8 @@ export class LevelView extends Component {
     anim: StampAnimationConfig,
     onDone: () => void,
   ): void {
+    const layer=this.stampAnimNode;
+    const generation=this.runtime?.getRunGeneration();
     const pressSec = anim.pressSec ?? 0.15;
     const holdSec = anim.holdSec ?? 0.08;
     const releaseSec = anim.releaseSec ?? 0.2;
@@ -1286,6 +1325,7 @@ export class LevelView extends Component {
         position: new Vec3(targetX, targetY, 0),
         scale: new Vec3(1, 1, 1),
       }, { easing: 'quadIn' })
+      .call(()=>{if(!this.disposed&&stamp.isValid&&layer?.isValid&&this.stampAnimNode===layer&&this.runtime?.getRunGeneration()===generation)this.levelAudio?.playImpact('C06');})
       .delay(holdSec)
       .by(0.08, { position: new Vec3(0, 14, 0) }, { easing: 'quadOut' })
       .to(releaseSec, { position: new Vec3(targetX, targetY, 0) }, { easing: 'bounceOut' })
@@ -1356,7 +1396,14 @@ export class LevelView extends Component {
    * 每秒来一次也不会重播。
    */
   private onHotspotUsed(event: HotspotUsedEvent): void {
-    this.levelSound?.used(event.nodeId, event.produced, this.runtime?.getInventory().map(item => item.itemId) ?? []);
+    if(event.viewId!==this.runtime?.getCurrentView())return;
+    const animatingStamp=event.viewId===this.runtime?.getCurrentView()&&!!this.hotspotConfigs.get(event.nodeId)?.stampAnimation;
+    const soundHotspot=this.hotspotConfigs.get(event.nodeId);
+    const generation=this.runtime?.getRunGeneration();
+    const playSound=()=>{if(this.runtime?.getCurrentView()===event.viewId&&this.runtime?.getRunGeneration()===generation)this.levelSound?.used(event.nodeId,event.produced,this.runtime?.getInventory().map(item=>item.itemId)??[],animatingStamp);};
+    if(soundHotspot?.detailKey&&!soundHotspot.completes&&!soundHotspot.stampAnimation&&!soundHotspot.detailOnDoubleTap
+      &&event.viewId===this.runtime?.getCurrentView()&&(!soundHotspot.scene||soundHotspot.scene===this.runtime?.getCurrentScene())&&this.runtime?.getStatus()==='playing')this.detailSounds.set(event.nodeId,playSound);
+    else playSound();
     // 双人时对面视角的操作也会同步过来；那台装置不在我这张图上，不该在我这里播
     if (event.viewId !== this.runtime?.getCurrentView()) return;
     const hotspot = this.hotspotConfigs.get(event.nodeId);
@@ -1393,6 +1440,8 @@ export class LevelView extends Component {
    * `animate=false` 就是「直接显示最终画面」。
    */
   private syncRevealOverlays(state: LevelViewModel, animate: boolean): void {
+    // 重进九宫格时，卡片可能已缓存、卡柜背景仍在加载；不可沿用上一场景的尺寸。
+    if(this.config?.levelId==='L10'&&state.sceneId==='cards'&&this.bgNode&&this.displayedSceneKey!==this.sceneKeyOf(state))return;
     for (const spot of state.hotspots) {
       if (!spot.done) continue;
       const hotspot = this.hotspotConfigs.get(spot.nodeId);
@@ -1784,6 +1833,8 @@ export class LevelView extends Component {
 
       // 有真图就以真图的像素为准，没有就用兜底基准 —— 这样 A/B 把图丢进
       // levels/ 之后不需要改任何配置，热点的换算基准会自动跟着变
+      if(config.levelId==='L10'&&state.sceneId==='cards'&&frame
+        &&(this.originalSize.width!==frame.originalSize.width||this.originalSize.height!==frame.originalSize.height))this.clearRevealOverlays();
       this.originalSize = frame
         ? { width: frame.originalSize.width, height: frame.originalSize.height }
         : FALLBACK_ORIGINAL_SIZE;
@@ -2151,6 +2202,11 @@ export class LevelView extends Component {
     const display = this.guideTutorialView;
     const runtime = this.runtime;
     if (!guide || !display || !runtime) return;
+    if (this.guideStory?.active) {
+      display.hide();
+      if (this.dialogNode && !this.dialogNode.active) this.showLine(this.guideStory.text);
+      return;
+    }
     const step = guide.step(runtime.getCurrentView());
     // 提前切视角或点空白不会跳过第一步；说明被收起后仍可点对话继续。
     if (this.autoHintsEnabled && guide.isOpening(runtime.getCurrentView()) && !this.dialogNode?.active && runtime.canInteract()
@@ -2426,11 +2482,12 @@ export class LevelView extends Component {
 
     // 特写图弹窗。图片加载直接借用本文件的 loadFrame —— 缓存和
     // 「SpriteFrame 取不到就按 ImageAsset 再取一次」那套兜底都是现成的
-    this.detailPopup = new DetailPopupView(this.node, (key, onDone) => this.loadFrame(key, onDone));
+    this.detailPopup = new DetailPopupView(this.modalHost??this.node, (key, onDone) => this.loadFrame(key, onDone));
     this.itemNotice = new ItemNoticeView(this.node);
     if (['L04', 'L06', 'L07'].indexOf(this.levelId) >= 0) {
       this.routePuzzle = new RoutePuzzleView(this.node, (key, done) => this.loadFrame(key, done),
-        stage => { const ok = completeRoutePuzzle(this.getRouteStore(), stage); if (ok) this.sendRouteBook(true); return ok; });
+        stage => { const ok = completeRoutePuzzle(this.getRouteStore(), stage); if (ok) this.sendRouteBook(true); return ok; },
+        ()=>this.levelAudio?.play([{key:'C05'}]));
       makeButton(this.node, 'routeBook', '线路拼图', CORNER_COLUMN_W, CORNER_BUTTON_H,
         leftX + CORNER_COLUMN_W / 2, topY - STATUS_LINE_H - STATUS_GAP - CORNER_BUTTON_H * 1.5 - 10,
         () => this.openRoutePuzzle());
@@ -2519,6 +2576,7 @@ export class LevelView extends Component {
   }
 
   private onInventoryClick(): void {
+    if (this.guideStory?.active) return;
     const panel = this.inventoryPanel;
     if (!panel || this.isAwaitingResult()) return;
     if (panel.isOpen()) {
@@ -2650,14 +2708,15 @@ export class LevelView extends Component {
 
   private setDialogText(text: string, color?: Color): void {
     if (!this.lineLabel) return;
-    const arranged = layoutDialogueText(text);
+    const arranged = layoutDialogueText(this.guideStory?.active ? this.guideStory.text : text);
     this.lineLabel.string = this.richDialogue ? formatDialogueText(arranged) : arranged;
     if (this.richDialogue && this.guideTutorial?.isOpening(this.runtime?.getCurrentView())) {
-      this.lineLabel.string = this.lineLabel.string.replace(GUIDE_OPENING_INSTRUCTION,
-        `<color=#FFDF74><b>${GUIDE_OPENING_INSTRUCTION}</b></color>`);
+      const instruction = arranged.indexOf('建立两个时间端的连接') >= 0 ? '建立两个时间端的连接' : GUIDE_OPENING_INSTRUCTION;
+      this.lineLabel.string = this.lineLabel.string.replace(instruction,
+        `<color=#FFDF74><b>${instruction}</b></color>`);
     }
     if (color) this.setDialogueColor(color);
-    if (this.dialogNode) this.dialogNode.active = text.length > 0;
+    if (this.dialogNode) this.dialogNode.active = arranged.length > 0;
     this.dialoguePortraits?.render(arranged, this.runtime?.getCurrentView() ?? this.initialView);
     this.resetDialogScroll(arranged);
   }
@@ -2693,7 +2752,10 @@ export class LevelView extends Component {
       this.lineLabel?.lineHeight ?? DIALOG_LINE_HEIGHT,
     ), this.lineLabel?.node?.getComponent(UITransform)?.height ?? 0);
     contentUt.setContentSize(viewUt.width, Math.max(viewUt.height, height));
-    if (this.dialogScrollHint) this.dialogScrollHint.node.active = height > viewUt.height;
+    if (this.dialogScrollHint) {
+      this.dialogScrollHint.string = this.guideStory?.active ? this.guideStory.progress : '上下拖动查看更多';
+      this.dialogScrollHint.node.active = !!this.guideStory?.active || height > viewUt.height;
+    }
     this.dialogScrollY = 0;
     content.setPosition(0, viewUt.height / 2, 0);
   }
@@ -2715,6 +2777,9 @@ export class LevelView extends Component {
     // 快速拖动在模拟器中可能只有起点和终点，最后一段位移也要计入滚动。
     const deltaY = event.getUILocation().y - this.dialogDragY;
     this.dialogDragY = null;
+    if (this.guideStory?.active && this.dialogDragDistance + Math.abs(deltaY) < 8) {
+      this.advanceGuideStory(); return;
+    }
     if (this.autoHintsEnabled && this.guideTutorial?.isOpening(this.runtime?.getCurrentView())
       && this.dialogDragDistance + Math.abs(deltaY) < 8) {
       this.guideTutorial.finishOpening(this.runtime?.getCurrentView());
@@ -2726,6 +2791,20 @@ export class LevelView extends Component {
       this.runtime?.say(''); return;
     }
     this.scrollDialog(deltaY);
+  }
+
+  private advanceGuideStory(): void {
+    const story = this.guideStory;
+    if (!story?.active) return;
+    const completed = story.advance();
+    if (completed === 'closing') {
+      this.runtime?.say('');
+      this.finishStartedAtMs = Date.now();
+      this.notifyFinish();
+    } else {
+      this.runtime?.say(story.active ? story.text : this.config?.openingText ?? GUIDE_OPENING_INSTRUCTION);
+      this.refreshGuideTutorial();
+    }
   }
 
   private showLine(text: string): void {
@@ -2793,6 +2872,7 @@ export class LevelView extends Component {
   }
 
   private onHotspotClick(nodeId: string): void {
+    if (this.guideStory?.active) return;
     const runtime = this.runtime;
     if (!runtime?.canInteract()) return;
     if (this.guideTutorial && this.bgNode && this.displayedSceneKey !== this.sceneKeyOf(runtime.getState())) return;
@@ -2840,7 +2920,8 @@ export class LevelView extends Component {
 
     const result = runtime.click(nodeId);
     if (result.ok) {
-      if (result.effect === 'inspected') this.levelSound?.inspect(nodeId);
+      if(result.effect==='scene-changed')this.levelSound?.sceneEntered(nodeId,result.moved);
+
       this.guideTutorial?.recordHotspot(nodeId, runtime.getCurrentView());
       // 点到「使用类」装置 → 按它的输入方式弹面板。
       // 弹哪个由运行时给（useInput），界面不猜
@@ -2917,6 +2998,7 @@ export class LevelView extends Component {
   }
 
   private onHintClick(): void {
+    if (this.guideStory?.active) return;
     // 提示会写进对话框，答题面板还开着会把它挡住 —— 先收起来
     this.closeLevelInput();
     const text = this.runtime?.requestHint();
@@ -2925,6 +3007,7 @@ export class LevelView extends Component {
   }
 
   private onHintPressStart(event: EventTouch): void {
+    if (this.guideStory?.active) return;
     this.hintPressStartedAt = this.runtime?.canInteract() ? Date.now() : null;
     this.hintPressOrigin = event.getUILocation();
     this.hintLongPressHandled = false;
@@ -2947,6 +3030,7 @@ export class LevelView extends Component {
   }
 
   private openHintHistory(): void {
+    if (this.guideStory?.active) return;
     const runtime = this.runtime;
     if (!runtime?.canInteract()) return;
     this.closeLevelInput();
@@ -2971,6 +3055,7 @@ export class LevelView extends Component {
   }
 
   private onSwitchViewClick(): void {
+    if (this.guideStory?.active) return;
     const runtime = this.runtime;
     if (!runtime) return;
     const from = runtime.getCurrentView();
@@ -2990,8 +3075,10 @@ export class LevelView extends Component {
   private onRestartClick(): void {
     this.cardBacksVisible = false;
     this.levelAudio?.cancel();
+    this.closeStampAnimation();
     this.levelAudio?.setTrain(false);
-    this.levelSound?.reset();
+    this.levelSound?.reset();this.detailSounds.clear();this.pendingCardCues=[];
+    this.guideStory?.start('opening');
     this.guideTutorial?.reset();
     this.cancelHintPress();
     this.hintHistory?.close();

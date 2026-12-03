@@ -878,6 +878,12 @@ export function parseLevelConfig(raw: unknown, fallbackId = '<未知关卡>'): L
   };
   if (puzzle) config.puzzle = puzzle;
 
+  for (const key of ['openingDialogue', 'closingDialogue'] as const) {
+    if (raw[key] === undefined) continue;
+    const pages = requireStringArray(levelId, raw, key, '<root>');
+    if (!pages.length || pages.some(page => !page.trim())) throw new LevelConfigError(levelId, key + ' 需要非空的剧情段落');
+    config[key] = pages;
+  }
   if (raw.openingText !== undefined) config.openingText = requireString(levelId, raw, 'openingText', '<root>');
   if (raw.closingText !== undefined) config.closingText = requireString(levelId, raw, 'closingText', '<root>');
   if (raw.autoHint !== undefined) {

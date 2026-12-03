@@ -200,6 +200,7 @@ export function mountLevel(options: LevelMountOptions): boolean {
   stage.setPosition(0, 0, 0);
 
   const levelView = stage.addComponent(LevelView);
+  levelView.modalHost = root;
   levelView.levelId = options.levelId;
   levelView.playMode = options.playMode ?? 'solo';
   levelView.roomCode = options.roomCode ?? '';
@@ -372,7 +373,7 @@ function buildExitButton(root: Node, record: MountedLevel): void {
     size.width / 2 - inset.right - CORNER_MARGIN - EXIT_BUTTON_W / 2,
     cornerY(size.height, inset, EXIT_SLOT),
     () => {
-      if (record.view.isAwaitingResult()) return;
+      if (record.view.isAwaitingResult() || record.view.isDetailOpen?.()) return;
       // **双人先问一句**：退出会把队友一个人晾在关卡里，不是能顺手点错的操作。
       // 单人不用问 —— 那只是回地图，没有第二个人受影响。
       if (record.options.playMode === 'duo') openExitConfirm(root, record);

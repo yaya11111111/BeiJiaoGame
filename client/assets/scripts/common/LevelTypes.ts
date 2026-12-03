@@ -543,6 +543,9 @@ export interface LevelConfig {
   mode: PlayMode[];
   /** 新开一局时显示的任务说明，以及漫画卡展示后的剧情。 */
   openingText?: string;
+  /** 分页剧情，点击继续；不消耗提示次数。 */
+  openingDialogue?: string[];
+  closingDialogue?: string[];
   closingText?: string;
   /** 不填表示不限时 */
   timeLimitSec?: number;

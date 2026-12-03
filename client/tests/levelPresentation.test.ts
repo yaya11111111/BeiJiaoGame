@@ -11,7 +11,9 @@ import { trainRoutePoints } from '../assets/scripts/level/TrainRoute';
 import { TrainRuntime } from '../assets/scripts/level/TrainRuntime';
 import * as dialoguePortrait from '../assets/scripts/common/DialoguePortrait';
 import * as routeFragments from '../assets/scripts/level/RouteFragments';
+import * as recentKeys from '../assets/scripts/common/RecentKeys';
 import * as localStore from '../assets/scripts/ui/LocalStore';
+import { GuideStory } from '../assets/scripts/level/GuideStory';
 import { GuideTutorial, GUIDE_EGG_TIP, GUIDE_OPENING_INSTRUCTION } from '../assets/scripts/level/GuideTutorial';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -72,6 +74,8 @@ function harness(richTextAvailable = false) {
   const tween = (target: any) => {
     const a = { target, steps: [] as (() => void)[], active: true };
     const chain = {
+      delay(_sec:number){a.steps.push(()=>{});return chain;},
+      by(_sec:number,_props:object){a.steps.push(()=>{});return chain;},
       to(_sec: number, props: object) { a.steps.push(() => Object.assign(target, props)); return chain; },
       call(callback: () => void) { a.steps.push(callback); return chain; },
       start() { animations.push(a); return chain; },
@@ -118,11 +122,13 @@ function harness(richTextAvailable = false) {
         loads.push({ key, done: (_err, asset) => resolve(asset ? asset instanceof SpriteFrame ? { frame: asset } : { image: asset } : null) });
       }) };
       if (id === './RouteFragments') return routeFragments;
+      if (id === './GuideStory') return { GuideStory };
       if (id === './GuideTutorial') return { GuideTutorial, GUIDE_EGG_TIP, GUIDE_OPENING_INSTRUCTION };
       if (id === './GuideTutorialView') return { GuideTutorialView: load('GuideTutorialView') };
       if (id === './HintHistoryView') return { HintHistoryView: load('HintHistoryView') };
       if (id === '../ui/LocalStore') return localStore;
       if (id === './RoutePuzzleView') return { RoutePuzzleView: load('RoutePuzzleView') };
+      if(id==='../common/RecentKeys')return recentKeys;
       if (id === '../common/DialoguePortrait') return dialoguePortrait;
       if (id === './TrainLayout') return trainLayout;
       if (id === './TrainRoute') return { trainRoutePoints };
@@ -361,7 +367,7 @@ describe('关卡引导与提示回看', () => {
     view.guideTutorialView = { render: vi.fn(), hide: vi.fn() };
     runtime.on('line:shown', ({ text }) => view.showLine(text));
     view.showLine(config.openingText);
-    expect(view.lineLabel.string).toContain(`<color=#FFDF74><b>${GUIDE_OPENING_INSTRUCTION}</b></color>`);
+    expect(view.lineLabel.string).toContain(`<color=#FFDF74><b>建立两个时间端的连接</b></color>`);
     view.refreshGuideTutorial();
     expect(view.guideTutorialView.render.mock.lastCall[0].target).toBe('dialog');
     view.dialogDragY = 100; view.dialogDragDistance = 20;
@@ -1257,7 +1263,7 @@ describe('线路残片拼图窗口', () => {
     expect(view.routePuzzle.open).toHaveBeenCalledOnce();
     expect(view.detailPopup.open).not.toHaveBeenCalled();
     view.routePuzzle.open.mock.calls[0][1](); expect(view.notifyFinish).toHaveBeenCalledOnce();
-    expect(view.detailPopup.open).toHaveBeenCalledWith('details/L07_card_2');
+    expect(view.detailPopup.open).toHaveBeenCalledWith('details/L07_card_2',undefined,undefined,expect.any(Function));
   });
 });
 
@@ -1424,7 +1430,7 @@ describe('第九关表单与证据显示', () => {
     const view=h.viewFor(r,config);const open=vi.fn();view.detailPopup={open};
     view.onHotspotClick('hs_b_code_table');expect(open).not.toHaveBeenCalled();
     view.onHotspotClick('hs_b_code_table');
-    expect(open).toHaveBeenCalledExactlyOnceWith('details/L10_B_comv1',undefined,[0,595,285,285]);
+    expect(open).toHaveBeenCalledExactlyOnceWith('details/L10_B_comv1',undefined,[0,595,285,285],expect.any(Function));
   });
 });
 
@@ -1594,4 +1600,123 @@ describe('第十关九宫格统一陈列', () => {
     view.onHotspotClick('hs_a_backs');
     for(const n of ids){expect(view.revealOverlayNodes.get(`hs_a_card_slot_${n}`).active).toBe(true);expect(view.hotspotNodes.get(`hs_a_card_slot_${n}`).getChildByName('cardBack').active).toBe(false);}
   });
+});
+
+describe('第0关剧情和原教学衔接',()=>{
+ function storyView(){
+  const h=harness(true);const config=configOf('guide');const runtime=new LevelRuntime(config,{mode:'solo'});const view=h.viewFor(runtime,config);
+  view.levelId='GUIDE';view.guideStory=new GuideStory(config.openingDialogue!,config.closingDialogue!);view.guideStory.start('opening');
+  view.guideTutorial=new GuideTutorial('solo','A');view.guideTutorialView={hide:vi.fn(),render:vi.fn()};
+  view.lineLabel={string:'',fontSize:28,lineHeight:38};view.dialogNode=new h.Node();
+  view.flash=vi.fn();view.scheduleOnce=vi.fn();runtime.on('line:shown',({text})=>view.showLine(text));
+  return {h,config,runtime,view};
+ }
+ it('剧情独立于提示开关；剧情中不推进热点、视角、提示或计时，读完再显示任务和箭头',()=>{
+  const {config,runtime,view}=storyView();view.autoHintsEnabled=false;view.showLine(config.openingText!);
+  expect(view.lineLabel.string).toContain('能听见我说话吗');
+  view.onHotspotClick('hs_a_notice');view.onSwitchViewClick();view.onHintClick();
+  expect(runtime.getCurrentView()).toBe('A');expect(runtime.getState().hints).toHaveLength(0);
+  const before=runtime.getReview().elapsedSec;view.update(10);expect(runtime.getReview().elapsedSec).toBe(before);
+  for(let n=0;n<config.openingDialogue!.length;n++)view.advanceGuideStory();
+  expect(view.guideStory.active).toBe(false);expect(runtime.getState().lastLine).toContain('建立两个时间端的连接');
+  expect(view.guideTutorial.step('A').target).toBe('dialog');
+  view.autoHintsEnabled=true;view.dialogDragY=0;view.dialogDragDistance=0;view.endDialogDrag({getUILocation:()=>({y:0})});
+  expect(view.guideTutorial.step('A').target).toBe('hs_a_notice');
+ });
+ it('登记成功后完整读完结尾才交接，不把第一站记成已完成',()=>{
+  const {config,runtime,view}=storyView();const done=vi.fn();view.onFinish=done;
+  runtime.on('level:success',({source})=>view.onLevelSuccess(source));
+  runtime.submit({岗位:'接线员',编号:'07',地点:'南门内侧迎新广场'});
+  expect(runtime.getStatus()).toBe('success');expect(done).not.toHaveBeenCalled();
+  expect(view.lineLabel.string).toContain('0/10');expect(view.lineLabel.string).toContain('联络通道已建立');
+  for(let n=0;n<config.closingDialogue!.length-1;n++)view.advanceGuideStory();
+  expect(done).not.toHaveBeenCalled();view.advanceGuideStory();expect(done).toHaveBeenCalledOnce();
+  expect(done.mock.calls[0][0].unlockedNodeIds).toEqual(['node_gate_plaza']);expect(view.finishRemainingHoldSec()).toBe(0);
+ });
+ it('重新开始会返回剧情第一页，拖动文字不会翻页',()=>{
+  const {runtime,view}=storyView();view.advanceGuideStory();
+  const text=view.guideStory.text;view.dialogDragY=0;view.dialogDragDistance=0;view.endDialogDrag({getUILocation:()=>({y:20})});expect(view.guideStory.text).toBe(text);
+  // 重开仍使用原有运行时重置路径，已有教学进度不泄漏到新局。
+  view.renderView=vi.fn();view.onRestartClick();expect(view.guideStory.isOpening).toBe(true);expect(runtime.getStatus()).toBe('playing');
+  expect(view.guideStory.text).toContain('能听见我说话吗');
+ });
+});
+
+it('盖章声在下压到券面后的落点回调响一次，动画开始和回弹均不重播',()=>{
+ const h=harness();const config=configOf('01');const view=h.viewFor(new LevelRuntime(config,{mode:'solo'}),config);
+ const impact=vi.fn();view.levelAudio={playImpact:impact};view.stampAnimNode=new h.Node();const stamp=new h.Node();
+ const anim=config.views.A.hotspots.find(x=>x.stampAnimation)!.stampAnimation!;
+ const done=vi.fn();view.animateStamp(stamp,10,20,anim,done);const steps=h.animations[0].steps;
+ steps[0]();steps[1]();expect(stamp.position.y).toBe(20);expect(impact).not.toHaveBeenCalled();
+ steps[2]();expect(impact).toHaveBeenCalledExactlyOnceWith('C06');
+ for(const step of steps.slice(3))step();expect(impact).toHaveBeenCalledOnce();expect(done).toHaveBeenCalledOnce();
+});
+
+it('特写加载与淡入完成后才回调音效，提前关闭的图片不响，遮罩覆盖退出按钮',()=>{
+ const h=harness();const Popup=h.load('DetailPopupView');const root=new h.Node();const exit=new h.Node('exit');root.addChild(exit);
+ let loaded!:(frame:any)=>void;const shown=vi.fn();const popup=new Popup(root,(_k:string,cb:any)=>loaded=cb);
+ popup.open('poster','pop',undefined,shown);expect(shown).not.toHaveBeenCalled();loaded({originalSize:{width:100,height:100}});expect(shown).not.toHaveBeenCalled();
+ expect(root.children[root.children.length-1]).toBe(popup.node);h.complete();expect(shown).toHaveBeenCalledOnce();
+ popup.open('other','pop',undefined,shown);loaded({originalSize:{width:100,height:100}});popup.close();h.complete();expect(shown).toHaveBeenCalledOnce();
+});
+
+it('线路拼图每次真正对齐播放一次音效，查看已拼好的结果不重播',()=>{
+ for(const stage of [2,3]){
+  const h=harness();const Puzzle=h.load('RoutePuzzleView');const placed=vi.fn();const complete=vi.fn(()=>true);
+  const p=new Puzzle(new h.Node(),(_key:string,cb:any)=>cb({originalSize:{width:1606,height:979}}),complete,placed);
+  const book={fragments:routeFragments.ROUTE_FRAGMENTS.slice(0,stage),assembled:stage===2?0:2};p.open(book);
+  const board=p.node.getChildByName('board');const piece=board.getChildByName('piece');const b=board.getComponent(h.UITransform);
+  const x=-b.width*(stage===2?0.15:0.2),y=b.height*(stage===2?0.14:0.06);
+  piece.emit(h.Node.EventType.TOUCH_START,{getUILocation:()=>({x:0,y:0})});piece.emit(h.Node.EventType.TOUCH_MOVE,{getUILocation:()=>({x,y})});expect(placed).not.toHaveBeenCalled();
+  piece.emit(h.Node.EventType.TOUCH_END,{getUILocation:()=>({x,y})});expect(placed).toHaveBeenCalledOnce();
+  p.open({...book,assembled:stage});expect(placed).toHaveBeenCalledOnce();
+ }
+});
+
+it('漫画卡获得声在卡片图显示之后响，打开特写请求时不提前响',()=>{
+ const h=harness();const config=configOf('06');const view=h.viewFor(new LevelRuntime(config,{mode:'solo'}),config);
+ const play=vi.fn();const open=vi.fn();view.levelAudio={play};view.pendingCardCues=[{key:'C02'}];view.detailPopup={open};view.scheduleOnce=vi.fn();
+ view.presentFinishMedia();expect(play).not.toHaveBeenCalled();expect(open.mock.calls[0][0]).toBe('details/L06_card_2');
+ open.mock.calls[0][3]();expect(play).toHaveBeenCalledExactlyOnceWith([{key:'C02'}]);expect(view.pendingCardCues).toEqual([]);
+});
+
+it('第10关实际点击档案室入口时把成功进入事件交给音效层，锁定和返回不响',()=>{
+ const h=harness();const config=configOf('10');const r=new LevelRuntime(config,{mode:'solo',initialView:'B',restore:{inventory:['power_on'],revealed:[],doneHotspots:[],wrongCount:0,stage:'',views:{A:null,B:'f2_west'}}});
+ const view=h.viewFor(r,config);const entered=vi.fn();view.levelSound={sceneEntered:entered};
+ view.onHotspotClick('hs_b_archive_door');expect(r.getCurrentScene()).toBe('office');expect(entered).toHaveBeenCalledExactlyOnceWith('hs_b_archive_door',true);
+});
+it('合闸和拾取音效只归操作所属视角，对端同步不响，切视角清理旧声音',()=>{
+ const h=harness();const config=configOf('10');const r=new LevelRuntime(config,{mode:'solo',initialView:'B'});const view=h.viewFor(r,config);
+ const used=vi.fn(),pickup=vi.fn(),cancel=vi.fn();view.levelSound={used,pickup};view.levelAudio={cancel};
+ const event={nodeId:'hs_a_b1_main',viewId:'A',produced:['power_on'],consumed:[]};view.onHotspotUsed(event);expect(used).not.toHaveBeenCalled();
+ r.switchView('A');view.onHotspotUsed(event);expect(used).toHaveBeenCalledOnce();
+ view.playPickupSound({itemId:'crank',name:'摇柄',fromNodeId:'hs_a_pick_crank'});expect(pickup).toHaveBeenCalledOnce();
+ r.switchView('B');view.playPickupSound({itemId:'crank',name:'摇柄',fromNodeId:'hs_a_pick_crank'});expect(pickup).toHaveBeenCalledOnce();
+ view.setSoundView('A');view.setSoundView('B');expect(cancel).toHaveBeenCalledOnce();
+});
+
+it.each(['fronts-first','background-first','fallback-then-retry'])('第10关离开卡柜后重进，加载顺序%s不改变正反面九宫格布局',order=>{
+ const h=harness();const config=configOf('10');const ids=Array.from({length:9},(_,i)=>i+1);
+ const r=new LevelRuntime(config,{mode:'solo',restore:{inventory:['board_ready',...ids.map(n=>`placed_10_${n}`)],revealed:[],doneHotspots:ids.map(n=>`hs_a_card_slot_${n}`),wrongCount:0,stage:'cards',views:{A:'cards',B:'terminal_open'}}});
+ const view=h.viewFor(r,config);view.originalSize={width:1536,height:864};view.bgNode=new h.Node();view.bgNode.addComponent(h.UITransform);view.bgSprite={spriteFrame:{}};view.boardLayer=new h.Node();
+ view.renderedSceneKey='A:cards';view.displayedSceneKey='A:f1';view.refreshHud=vi.fn();
+ const state=r.getState();let background!:(frame:any)=>void;const fronts:Array<()=>void>=[];
+ view.loadFrame=(key:string,done:any)=>{
+  if(key===state.assetKey){background=done;return;}
+  const meta=JSON.parse(readFileSync(resolve(here,`../assets/levels/${key}.jpg.meta`),'utf8'));const size=meta.subMetas.f9941.userData;
+  const finish=()=>done({originalSize:{width:size.rawWidth,height:size.rawHeight}});
+  if(order!=='background-first')finish();else fronts.push(finish);
+ };
+ if(order==='fallback-then-retry'){view.displayedSceneKey='A:cards';view.syncRevealOverlays(state,false);expect(view.revealOverlayNodes.size).toBe(9);}
+ view.renderView(state);view.syncRevealOverlays(state,false);if(order!=='fallback-then-retry')expect(view.revealOverlayNodes.size).toBe(0);
+ background({originalSize:{width:1521,height:1476}});for(const finish of fronts)finish();
+ for(const row of [[1,2,3],[6,5,4],[7,8,9]])for(const n of row){
+  const spot=config.views.A.hotspots.find(x=>x.nodeId===`hs_a_card_slot_${n}`)!;
+  const patch=mapRectIntoBox(spot.revealOverlay!.rect!,{width:1521,height:1476},view.box);
+  const node=view.revealOverlayNodes.get(spot.nodeId);const size=node.getComponent(h.UITransform);
+  expect(node.position.x+size.width/2).toBeCloseTo(patch.x+patch.w/2);expect(node.position.y+size.height/2).toBeCloseTo(patch.y+patch.h/2);
+  expect(size.width).toBeLessThanOrEqual(patch.w+1e-6);expect(size.height).toBeLessThanOrEqual(patch.h+1e-6);
+ }
+ view.onHotspotClick('hs_a_backs');view.onHotspotClick('hs_a_backs');
+ for(const n of ids)expect(view.revealOverlayNodes.get(`hs_a_card_slot_${n}`).active).toBe(true);
 });

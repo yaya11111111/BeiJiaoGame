@@ -61,7 +61,7 @@ export class DetailPopupView {
    * 图找不到时**不弹**，只打日志 —— A/B 漏交一张图不该让玩家卡住：
    * 点这个热点的其他反馈（文字、道具面板）照常发生。
    */
-  open(assetKey: string, animation?: DetailAnimation, crop?: [number, number, number, number]): void {
+  open(assetKey: string, animation?: DetailAnimation, crop?: [number, number, number, number], onShown?:()=>void): void {
     this.close();
     const request = this.requestId;
 
@@ -76,7 +76,7 @@ export class DetailPopupView {
         );
         return;
       }
-      this.render(frame, animation, crop);
+      this.render(frame, animation, crop, onShown);
     });
   }
 
@@ -92,7 +92,7 @@ export class DetailPopupView {
     this.clearBody();
   }
 
-  private render(frame: SpriteFrame, animation?: DetailAnimation, crop?: [number, number, number, number]): void {
+  private render(frame: SpriteFrame, animation?: DetailAnimation, crop?: [number, number, number, number], onShown?:()=>void): void {
     const screen = view.getVisibleSize();
     // 先抬到最上层：HUD、数字键盘、道具面板都是 this.node 的兄弟节点，
     // 弹窗是模态的，必须在它们上面（退出按钮在桥接层，那个另说）
@@ -159,8 +159,10 @@ export class DetailPopupView {
       } else {
         tween(holder).to(duration, { scale: new Vec3(1, 1, 1), position: new Vec3() }, { easing: 'backOut' }).start();
       }
-      tween(opacity).to(zooming ? 0.18 : duration, { opacity: 255 }, { easing: 'quadOut' }).start();
-    }
+      const request=this.requestId;
+      tween(opacity).to(zooming ? 0.18 : duration, { opacity: 255 }, { easing: 'quadOut' })
+        .call(()=>{if(this.requestId===request&&this.node.active&&holder.isValid)onShown?.();}).start();
+    }else onShown?.();
   }
 
   private clearBody(): void {
