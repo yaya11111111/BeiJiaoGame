@@ -15,7 +15,7 @@ export class RoutePuzzleView {
   private afterClose: (() => void) | null = null;
 
   constructor(parent: Node, private readonly loadFrame: FrameLoader,
-    private readonly complete: (stage: 2 | 3) => boolean) {
+    private readonly complete: (stage: 2 | 3) => boolean, private readonly onPlaced?:()=>void) {
     this.node = uiNode('routePuzzle', parent, 1, 1, 0.5, 0.5);
     this.node.active = false;
   }
@@ -148,7 +148,7 @@ export class RoutePuzzleView {
           last = null; event.propagationStopped = true;
           if (moved < 8) { this.close(); return; }
           if (routePieceFits(piece.position.x - target.x, piece.position.y - target.y, fit.w, fit.h) && this.complete(stage)) {
-            solved = true; piece.setPosition(target.x, target.y);
+            solved = true; piece.setPosition(target.x, target.y);this.onPlaced?.();
             if (stage === 2 && state.fragments.indexOf('route_fragment_3') >= 0) this.open({...state,assembled:2},this.afterClose ?? undefined,readOnly);
             else result();
           } else hint.string = '还没对齐，再沿边缘移动一点。';

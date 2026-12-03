@@ -114,6 +114,7 @@ import {
   mapNodePoint,
 } from './MapLayout';
 import { loadUiSettings, saveUiSettings } from './SettingsStore';
+import { IntroVideoView, introVideoCache } from './IntroVideoView';
 import { mountLevel, mountedLevelId } from '../level/LevelMountView';
 import type { LevelReview } from '../level/LevelRuntime';
 import {
@@ -263,6 +264,9 @@ export class AppShellView extends Component {
   private mapRegionFrames: Record<string, SpriteFrame> = {};
   private campusMapLoadStarted = false;
   /** 背景音乐：节点挂在 Canvas 下，进关卡时不会被外层隐藏 */
+  private introVideo: IntroVideoView | null = null;
+  private introActive = false;
+  private guideNextPending = false;
   private bgmSource: AudioSource | null = null;
   private bgmClip: AudioClip | null = null;
   private sfxSource: AudioSource | null = null;
@@ -417,6 +421,7 @@ export class AppShellView extends Component {
     this.loadCampusMapImage();
     this.configureWechatAudio();
     this.setupBackgroundMusic();
+    void introVideoCache().preload().catch(() => {});
     this.ensureCanvas();
     this.root = this.makeNode('E-AppRoot', this.node, W, H, -W / 2, -H / 2);
     this.root.on(Node.EventType.TOUCH_START, this.onPageTouchStart, this, true);
@@ -429,6 +434,8 @@ export class AppShellView extends Component {
   }
 
   onDestroy(): void {
+    this.introVideo?.dispose();
+    this.introVideo = null;
     this.invalidateRoomStateRequest();
     this.unregisterAppLifecycle();
     this.bgmSource?.stop();
@@ -439,6 +446,11 @@ export class AppShellView extends Component {
 
   update(dt: number): void {
     this.syncBackgroundMusic();
+    if (this.guideNextPending && !this.introActive && mountedLevelId() === null) {
+      this.guideNextPending = false;
+      const first = MAP_NODES.find(node => node.levelId === 'L01');
+      if (first) { this.setState(selectMapNode(navigateTo(this.state, 'map'), first.nodeId)); this.enterLevel(); }
+    }
     // 邀请按钮 60 秒冷却结束后恢复
     if (this.invitedUntil > 0 && Date.now() >= this.invitedUntil) {
       this.invitedUntil = 0;
@@ -2482,7 +2494,8 @@ export class AppShellView extends Component {
    *
    * 只有通关才解锁地图。单人失败进入复盘页，双人失败回原房间。
    */
-  private enterLevel(): void {
+  private enterLevel(skipIntro = false): void {
+    if (this.introActive) return;
     // 没选中的话退回地图上第一个能玩的节点，和 nodeInspector 当年的兜底一致。
     // 不这么写的话「没选中 → 静默 return」—— 点了没反应，最难查的那种。
     const nodes = getMapNodes(this.state).filter((node) => node.visible !== false);
@@ -2501,6 +2514,18 @@ export class AppShellView extends Component {
     const resume = this.pendingResume && this.pendingResume.levelId === selected.levelId
       ? this.pendingResume
       : null;
+
+    if (selected.levelId === 'GUIDE' && !skipIntro) {
+      this.introActive = true;
+      this.syncBackgroundMusic();
+      this.introVideo = new IntroVideoView(this.node, () => {
+        this.introVideo = null;
+        this.introActive = false;
+        if (!this.isValid) return;
+        this.enterLevel(true);
+      });
+      return;
+    }
 
     this.reportLevelEvent('level:enter', selected.levelId);
     const ok = mountLevel({
@@ -2537,6 +2562,7 @@ export class AppShellView extends Component {
         // 这一关已经通关，之前留的「保存进度」不再需要
         this.clearDuoSessionForRoom();
         this.setState(next);
+        if (review.levelId === 'GUIDE' && this.state.mode === 'solo') this.guideNextPending = true;
       },
       onExit: (review) => {
         // **埋点的口径自己判**：只有「还没打完就退出」才算中途退出；
@@ -2904,7 +2930,7 @@ export class AppShellView extends Component {
   private syncBackgroundMusic(): void {
     const source = this.bgmSource;
     if (!source || !this.bgmClip) return;
-    const shouldPlay = this.state.settings.bgmEnabled && !this.appHidden && mountedLevelId() === null;
+    const shouldPlay = this.state.settings.bgmEnabled && !this.appHidden && !this.introActive && mountedLevelId() === null;
     const playing = source.state === AudioSource.AudioState.PLAYING;
     if (shouldPlay && !playing) {
       try {

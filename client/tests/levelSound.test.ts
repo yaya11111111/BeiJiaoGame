@@ -18,7 +18,7 @@ describe('A 的关键音效触发',()=>{
   for(const [index,board] of boards.entries()){
    expect(runtime.click(board.nodeId).ok).toBe(true);expect(keys).toEqual(Array(index+1).fill('C01'));
   }
-  runtime.click(boards[0].nodeId);sound.used('hs_a_slot_tl',['placed_tl'],[]);expect(keys).toEqual(Array(6).fill('C01'));
+  runtime.click(boards[0].nodeId);sound.used('hs_a_slot_tl',['placed_tl'],[]);expect(keys).toEqual([...Array(6).fill('C01'),'C05']);
  });
  it.each(['ev_author','ev_send','ev_transit','ev_receive','ev_exec','restored_task'])('第九关获得新证据或任务单 %s 使用获得声',id=>{
   const {c,keys,sound}=setup(9);
@@ -28,12 +28,12 @@ describe('A 的关键音效触发',()=>{
   expect(keys.filter(k=>k==='C01')).toHaveLength(1);
   expect(keys).not.toContain('C04');
  });
- it.each([[4,'hs_b_return_slot','library_card_returned'],[8,'hs_a_start_stand','baton_route'],[8,'hs_a_square_gate','baton_direction'],[8,'hs_a_install_magnet','baton_magnet']] as const)('第%d关已有物品状态转换 %s 不重复播放获得声',(n,node,output)=>{
-  const {keys,sound}=setup(n);sound.used(node,[output],[output]);expect(keys).toEqual([]);
+ it.each([[4,'hs_b_return_slot','library_card_returned'],[8,'hs_a_start_stand','baton_route'],[8,'hs_a_square_gate','baton_direction'],[8,'hs_a_install_magnet','baton_magnet']] as const)('第%d关物品转换结果 %s 进入背包播放获得声',(n,node,output)=>{
+  const {keys,sound}=setup(n);sound.used(node,[output],[output]);expect(keys).toEqual(['C01']);
  });
- it('第二关拼图、第一关盖章、第八关组装仅播对应动作声，不叠加获得声',()=>{
+ it('第二关拼图、第一关盖章、第八关组装的可见产物也播放获得声',()=>{
   for(const [n,node,item,key] of [[2,'hs_b_assemble','route_map','C05'],[1,'hs_a_stamp_device','stamped_ticket','C06'],[8,'hs_a_assemble','baton','C03']] as const){
-   const {keys,sound}=setup(n);sound.used(node,[item],[item]);expect(keys).toEqual([key]);
+   const {keys,sound}=setup(n);sound.used(node,[item],[item]);expect(keys).toEqual([key,'C01']);
   }
  });
  it('第八关接收电子接力棒是真正取回物品，播放一次获得声',()=>{
@@ -68,9 +68,9 @@ describe('A 的关键音效触发',()=>{
   sound.used('hs_a_sync_slot',['sync_inserted'],['prism_ok','crank_ok','sync_inserted']);expect(keys).not.toContain('L10-02');
  });
 
- it('开盒后才播普通物品声，盖章不会把券转换再当作获得新物品',()=>{
+ it('同次开盒获得两件物品只响一声，盖章后有效领取券入包也响',()=>{
   const {keys,sound}=setup(1);sound.used('hs_a_toolbox',['stamp_blue','suction_rod'],[]);expect(keys).toEqual(['C03','C01']);
-  sound.used('hs_a_stamp_device',['stamped_ticket'],[]);expect(keys).toEqual(['C03','C01','C06']);
+  sound.used('hs_a_stamp_device',['stamped_ticket'],[]);expect(keys).toEqual(['C03','C01','C06','C01']);
  });
  it('普通阅读无声，海报只响一次，关卡结束奖励只响一次',()=>{
   const {keys,sound}=setup(1);sound.inspect('hs_b_handbook');expect(keys).toEqual([]);
@@ -80,7 +80,7 @@ describe('A 的关键音效触发',()=>{
  it('九张旧卡入场和逐槽放置无声，第十张卡获得只响一次',()=>{
   const {keys,sound}=setup(10);
   for(let n=1;n<=9;n++)sound.pickup({itemId:`card_0${n}`,name:'卡',fromNodeId:'hs_a_cards_entry'});
-  sound.used('hs_a_card_slot_1',['placed_10_1'],[]);expect(keys).toEqual([]);
+  sound.used('hs_a_card_slot_1',['placed_10_1'],[]);expect(keys).toEqual(['C05']);keys.length=0;
   sound.pickup({itemId:'card_10',name:'卡10',fromNodeId:'hs_a_take_card10'});sound.success();expect(keys).toEqual(['C02']);
  });
  it('读档不补播漫画卡奖励，重开后可再次获得',()=>{
@@ -90,7 +90,7 @@ describe('A 的关键音效触发',()=>{
  it('扫描成功后播扫描声及新证据获得声，纸页阅读和逐槽放置无声',()=>{
   const {keys,sound}=setup(9);sound.pickup({itemId:'seen_A1',name:'纸页',fromNodeId:'hs_a_paper_A1'});
   sound.used('hs_a_evidence_slot_0',['placed_0'],[]);
-  expect(keys).toEqual([]);sound.used('hs_a_scanner',['ev_author','scan_done'],[]);expect(keys).toEqual(['L09-01','C01']);
+  expect(keys).toEqual(['C05']);keys.length=0;sound.used('hs_a_scanner',['ev_author','scan_done'],[]);expect(keys).toEqual(['L09-01','C01']);
  });
  it.each([['hs_a_prism','prism_ok','crank_ok'],['hs_a_b1_crank','crank_ok','prism_ok']])('投影只在光路与驱动都完成时响：%s', (node,first,second)=>{
   const {keys,sound}=setup(10);sound.used('first',[first],[first]);expect(keys).not.toContain('L10-02');
@@ -119,4 +119,85 @@ describe('新漫画卡的所有使用入口',()=>{
    expect(item.backText).toBe('知行相伴谜站终有答案'[n-1]);
   }
  });
+});
+
+// 实际运行时发出入包事件的路径，防止配置与音效规划器脱节。
+it('第1关红章、空白券和已盖章券的真实入包事件均有获得声，重复操作不重播',()=>{
+ const {c,keys,sound}=setup(1);const runtime=new LevelRuntime(c,{mode:'solo'});
+ runtime.on('item:obtained',({item})=>sound.pickup(item));
+ runtime.on('hotspot:used',event=>sound.used(event.nodeId,event.produced,runtime.getInventory().map(i=>i.itemId)));
+ runtime.click('hs_a_red_stamp');expect(keys).toEqual(['C01']);runtime.click('hs_a_red_stamp');expect(keys).toEqual(['C01']);
+ runtime.useCode('hs_a_toolbox',['2','4','1']);keys.length=0;
+ runtime.selectItem('suction_rod');runtime.click('hs_a_slot');expect(keys).toEqual(['C01']);
+ keys.length=0;runtime.selectItem('stamp_blue');runtime.click('hs_a_stamp_device');expect(keys).toEqual(['C06','C01']);
+});
+it('全部关卡的可见物品均有入包音效；隐藏标记和第10关继承的旧卡不补播',()=>{
+ for(let n=1;n<=10;n++){
+  const c=config(n);
+  for(const [id,item]of Object.entries(c.items??{})){
+   const keys:string[]=[];const sound=new LevelSound(c,cues=>keys.push(...cues.map(c=>c.key)));
+   sound.used('audit-new-item',[id],[id]);
+   const silent=(typeof item!=='string'&&item.hidden)||(n===10&&/^card_0[1-9]$/.test(id));
+   expect(keys.filter(key=>key==='C01'||key==='C02'),`L${n} ${id}`).toEqual(silent?[]:[/^card_\d\d$/.test(id)?'C02':'C01']);
+  }
+ }
+});
+
+it('实际盖章动画接管C06后，操作确认时只播放领取券获得声，不提前盖章',()=>{
+ const {sound,keys}=setup(1);sound.used('hs_a_stamp_device',['stamped_ticket'],['stamped_ticket'],true);expect(keys).toEqual(['C01']);
+});
+
+it('第6关实际取得地图残片进入背包时有获得声，其他所有可见地图也有获得声',()=>{
+ const {c,keys,sound}=setup(6);const r=new LevelRuntime(c,{mode:'solo',restore:{inventory:[],revealed:['hs_a_fragment_02'],doneHotspots:[],wrongCount:0,stage:'',views:{A:'open',B:null}}});
+ r.on('item:obtained',({item})=>sound.pickup(item));
+ expect(r.click('hs_a_fragment_02').ok).toBe(true);expect(keys).toEqual(['C01']);
+});
+it.each([[2,'hs_b_slot_sign'],[6,'hs_a_slot_tl'],[9,'hs_a_evidence_slot_0'],[10,'hs_a_card_slot_1']] as const)('第%d关正确拼放只响一次，重复同步不重播', (n,node)=>{
+ const {sound,keys}=setup(n);sound.used(node,[],[]);sound.used(node,[],[]);expect(keys).toEqual(['C05']);
+});
+
+it.each(['baton_body','baton_cap','baton','baton_route','baton_direction','magnet_blue','baton_magnet','e_baton'])('接力棒流程实际获得 %s 时播放一次获得声',id=>{
+ const {c,keys,sound}=setup(8);
+ const entry=Object.entries(c.views).flatMap(([view,v])=>v.hotspots.map(h=>({view,h}))).find(({h})=>{
+  const ids=h.action==='pickup'?h.itemId:h.produces;return (typeof ids==='string'?[ids]:ids??[]).includes(id);
+ })!;
+ const r=new LevelRuntime(c,{mode:'solo',initialView:entry.view as 'A'|'B',restore:{inventory:Object.keys(c.items!).filter(key=>key!==id),revealed:[],doneHotspots:[],wrongCount:0,stage:'',views:{A:entry.view==='A'?entry.h.scene??null:null,B:entry.view==='B'?entry.h.scene??null:null}}});
+ r.on('item:obtained',({item})=>sound.pickup(item));r.on('hotspot:used',event=>sound.used(event.nodeId,event.produced,r.getInventory().map(i=>i.itemId)));
+ const result=entry.h.action==='pickup'?r.click(entry.h.nodeId):entry.h.acceptedItems?.length?r.useItem(entry.h.nodeId,entry.h.acceptedItems[0]):entry.h.correctChoice?r.useChoice(entry.h.nodeId,entry.h.correctChoice):r.click(entry.h.nodeId);
+ expect(result.ok,id).toBe(true);expect(keys.filter(k=>k==='C01'),id).toHaveLength(1);
+});
+it('同一次获得卡片和草稿时也只播放一次奖励获得声',()=>{
+ const {sound,keys}=setup(8);sound.used('hs_a_cabinet',['card_08','relay_draft'],[]);expect(keys).toEqual(['C04','C02']);
+});
+
+it('列车同时奖励漫画卡和地图，只响一次获得音效',()=>{
+ const {sound,keys}=setup(7);sound.pickup({itemId:'card_07',name:'卡',fromNodeId:'train_finish'});sound.pickup({itemId:'route_fragment_3',name:'地图',fromNodeId:'train_finish'});sound.success();expect(keys).toEqual(['C02']);
+});
+
+it.each([
+ ['hs_a_stairs_b1','f1','basement_key','down'],
+ ['hs_a_equipment_room','down','access_card','equipment'],
+] as const)('第10关实际用钥匙或门卡打开 %s 进入场景时播放一次开门声',(node,scene,item,target)=>{
+ const {c,keys,sound}=setup(10);const r=new LevelRuntime(c,{mode:'solo',restore:{inventory:[item],revealed:[],doneHotspots:[],wrongCount:0,stage:'',views:{A:scene,B:null}}});
+ r.on('hotspot:used',event=>sound.used(event.nodeId,event.produced,r.getInventory().map(i=>i.itemId)));
+ expect(r.useItem(node,item).ok).toBe(true);expect(r.getCurrentScene()).toBe(target);expect(keys).toEqual(['C04']);
+ r.useItem(node,item);expect(keys).toEqual(['C04']);
+});
+it('第10关恢复供电后的档案室首次进入有开门声，未开门或重复进入不重播',()=>{
+ const {c,keys,sound}=setup(10);const make=(powered:boolean)=>new LevelRuntime(c,{mode:'solo',initialView:'B',restore:{inventory:powered?['power_on']:[],revealed:[],doneHotspots:[],wrongCount:0,stage:'',views:{A:null,B:'f2_west'}}});
+ const locked=make(false);expect(locked.click('hs_b_archive_door').ok).toBe(false);expect(keys).toEqual([]);
+ const r=make(true);const result=r.click('hs_b_archive_door');expect(result.ok).toBe(true);
+ if(result.ok&&result.effect==='scene-changed')sound.sceneEntered('hs_b_archive_door',result.moved);
+ expect(keys).toEqual(['C04']);sound.sceneEntered('hs_b_archive_door',true);expect(keys).toEqual(['C04']);
+ sound.sceneEntered('hs_a_equipment_reopen',true);expect(keys).toEqual(['C04']);
+});
+it.each(['hs_a_b1_switch','hs_a_b1_clamp','hs_a_b1_fuse','hs_a_b1_wire_tri','hs_a_b1_wire_sqr','hs_a_b1_wire_cir'])('第10关修灯成功的机械步骤 %s 有短卡扣声',node=>{
+ const {c,sound,keys}=setup(10);const h=c.views.A.hotspots.find(x=>x.nodeId===node)!;
+ const ids=new Set([...(typeof h.requiresItem==='string'?[h.requiresItem]:h.requiresItem??[]),...(h.consumes??[]),...(h.acceptedItems??[])]);
+ const r=new LevelRuntime(c,{mode:'solo',restore:{inventory:[...ids],revealed:[node],doneHotspots:[],wrongCount:0,stage:'',views:{A:'b1',B:null}}});
+ r.on('hotspot:used',event=>sound.used(event.nodeId,event.produced,r.getInventory().map(i=>i.itemId)));
+ const result=h.correctChoice?r.useChoice(node,h.correctChoice):r.useItem(node,h.acceptedItems![0]);expect(result.ok).toBe(true);expect(keys.filter(k=>k==='C03')).toHaveLength(1);
+});
+it('合闸只播放原通电声，不叠加机械卡扣声',()=>{
+ const {sound,keys}=setup(10);sound.used('hs_a_b1_main',['power_on'],['power_on']);expect(keys).toEqual(['L10-01']);
 });

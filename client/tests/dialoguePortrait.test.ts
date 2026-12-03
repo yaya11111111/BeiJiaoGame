@@ -65,3 +65,10 @@ describe('全关卡对话排版', () => {
     expect(count).toBeGreaterThan(200);
   });
 });
+
+it('第0关按要求显示A和B，开场与结尾统一',()=>{
+ const config=JSON.parse(readFileSync(resolve(dirname(fileURLToPath(import.meta.url)),'../assets/resources/configs/level.guide.json'),'utf8'));
+ const text=[...config.openingDialogue,...config.closingDialogue,config.closingText].join('\n');
+ expect(text).toContain('A：');expect(text).toContain('B：');expect(text).not.toContain('海海·大一：');expect(text).not.toContain('海海·毕业：');
+ expect(dialogueRoles(config.openingDialogue[0],'A')).toEqual({left:'A',right:'B'});
+});
