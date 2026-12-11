@@ -99,6 +99,7 @@ function harness(richTextAvailable = false) {
     Tween: { stopAllByTarget: (target: any) => { for (const a of animations) if (a.target === target) a.active = false; } },
     tween, view: { getVisibleSize: () => ({ width: 1280, height: 720 }) },
   };
+  let sharedKit: any;
   const kit = {
     CORNER_MARGIN:20, CORNER_BUTTON_H:44, CORNER_GAP:8,
     cornerY:(height:number,insets:any,slot:number)=>-height/2+insets.bottom+20+22+slot*52,
@@ -106,6 +107,10 @@ function harness(richTextAvailable = false) {
     makePanel(parent: Node, name: string, w: number, h: number) { const node = uiNode(name, parent, w, h); node.addComponent(Graphics); return node; }, makeButton(parent: Node, name: string, _text: string, w: number, h: number, x: number, y: number, callback: () => void) {
       const node = uiNode(name, parent, w, h); node.setPosition(x, y); node.addComponent(Graphics);
       uiNode('text', node).addComponent(Label); node.on(Node.EventType.TOUCH_END, callback); return node;
+    },
+    clearChildren(parent: Node) {
+      sharedKit ??= load('UiKitView');
+      sharedKit.clearChildren(parent);
     },
     setButtonFill(node: Node, fill: any) { node.getComponent(Graphics).fillColor = fill; },
     ButtonGrid: class { node: Node; constructor(parent: Node, name: string) { this.node = uiNode(name, parent); } render() {} },
@@ -219,6 +224,24 @@ describe('共用按钮按压反馈', () => {
     expect(h.animations.every(animation => !animation.active)).toBe(true);
     h.complete(); expect(clicked).toHaveBeenCalledTimes(2);
   });
+});
+
+it('面板清理先移除全部旧子节点，再销毁；保留父节点并允许重复清理', () => {
+  const h = harness(); const kit = h.load('UiKitView');
+  const parent = new h.Node('panel');
+  const children = [new h.Node('first'), new h.Node('second')];
+  for (const child of children) {
+    parent.addChild(child);
+    child.destroy = vi.fn(() => {
+      expect(child.parent).toBeNull();
+      expect(parent.children).not.toContain(child);
+    });
+  }
+  kit.clearChildren(parent);
+  expect(parent.children).toEqual([]);
+  expect(parent.isValid).toBe(true);
+  kit.clearChildren(parent);
+  for (const child of children) expect(child.destroy).toHaveBeenCalledOnce();
 });
 
 describe('关卡引导与提示回看', () => {
@@ -645,7 +668,7 @@ describe('对话框与倒计时', () => {
       levelView.flash = vi.fn();
       levelView.cloud = { submit: vi.fn().mockResolvedValue({}) };
       levelView.onFinish = vi.fn();
-      runtime.on('level:success', ({ source }) => levelView.onLevelSuccess(source));
+      runtime.on('level:success', () => levelView.onLevelSuccess());
       return levelView;
     });
     host.on('sync:out', (event) => guest.applyRemote(event));
@@ -932,8 +955,8 @@ describe('显影动画与场景一致性', () => {
     } });
     const view = h.viewFor(runtime); const open = vi.fn(); view.detailPopup = { open };
     runtime.on('level:success', () => open('details/L04_archive_paper'));
-    view.pendingUseNodeId = 'hs_b_locker_slot'; view.pendingUseKind = 'item';
-    view.onUsePick('library_card_returned');
+    runtime.selectItem('library_card_returned');
+    view.onHotspotClick('hs_b_locker_slot');
     expect(runtime.getStatus()).toBe('playing');
     runtime.click('hs_b_collect_fragment');
     expect(runtime.getStatus()).toBe('success'); expect(open).toHaveBeenCalledTimes(1);
@@ -1008,7 +1031,7 @@ describe('结算请求与收尾展示并行', () => {
     view.onFinish = vi.fn(); view.onScore = vi.fn(); view.flash = vi.fn(); view.scheduleOnce = vi.fn();
     view.finishDetail = 'details/L05_receipt_success';
     view.levelId = 'L05'; view.reportSubmit(config.puzzle!.answer); runtime.submit(config.puzzle!.answer);
-    view.onLevelSuccess('local');
+    view.onLevelSuccess();
     return { view, respond };
   }
   it('云请求用掉的 2 秒不会再次加到奖励图、卡片与结尾文字之后', async () => {
@@ -1101,9 +1124,9 @@ describe('第七关长文字与对话人物', () => {
     viewport.emit(h.Node.EventType.TOUCH_START, event(500));
     viewport.emit(h.Node.EventType.TOUCH_END, event(-10000));
     expect(book.manualText.node.position.y).toBe(top);
-    expect(book.bLog.fontSize).toBe(22);
-    expect(book.bLog.horizontalAlign).toBe(h.Label.HorizontalAlign.CENTER);
-    expect(book.bLog.verticalAlign).toBe(h.Label.VerticalAlign.CENTER);
+    expect(book.bLogPanel.label.fontSize).toBe(22);
+    expect(book.bLogPanel.label.horizontalAlign).toBe(h.Label.HorizontalAlign.CENTER);
+    expect(book.bLogPanel.label.verticalAlign).toBe(h.Label.VerticalAlign.CENTER);
   });
   it('小轨使用较大的智能头像；无台词时人物消失，旧图片不能覆盖新人物', () => {
     const h = harness(); const View = h.load('DialoguePortraitView');
@@ -1258,7 +1281,7 @@ describe('线路残片拼图窗口', () => {
     const view = h.viewFor(runtime, config); view.levelId = 'L07';
     view.scheduleOnce=vi.fn();view.detailPopup={open:vi.fn(),close:vi.fn()};
     view.routePuzzle = { open: vi.fn(), isOpen:()=>false }; view.flash = vi.fn(); view.reportSubmit = vi.fn(); view.notifyFinish = vi.fn();
-    view.onLevelSuccess('remote');
+    view.onLevelSuccess();
     expect(view.reportSubmit).toHaveBeenCalledOnce(); expect(view.notifyFinish).not.toHaveBeenCalled();
     expect(view.routePuzzle.open).toHaveBeenCalledOnce();
     expect(view.detailPopup.open).not.toHaveBeenCalled();
@@ -1625,7 +1648,7 @@ describe('第0关剧情和原教学衔接',()=>{
  });
  it('登记成功后完整读完结尾才交接，不把第一站记成已完成',()=>{
   const {config,runtime,view}=storyView();const done=vi.fn();view.onFinish=done;
-  runtime.on('level:success',({source})=>view.onLevelSuccess(source));
+  runtime.on('level:success',()=>view.onLevelSuccess());
   runtime.submit({岗位:'接线员',编号:'07',地点:'南门内侧迎新广场'});
   expect(runtime.getStatus()).toBe('success');expect(done).not.toHaveBeenCalled();
   expect(view.lineLabel.string).toContain('0/10');expect(view.lineLabel.string).toContain('联络通道已建立');

@@ -1,24 +1,7 @@
 /**
- * 双人关卡的同步：把本地操作广播给房间，再把对面视角的操作拉回来应用。
- *
- * **为什么是轮询而不是数据库 watch**：见 C 的 `server/README.md` —— watch 受
- * 集合权限、连接数、切后台断连影响，出问题还难排查；轮询和断线重连共用同一套
- * `sinceSeq`，代码只有一份。
- *
- * **失败一律只记日志、绝不拦玩家**：离线、没 init、云函数挂了，一个人也得能把
- * 关卡玩完（只是对面看不到）。
- *
- * ## 为什么要有「本轮」这个概念
- *
- * 房间的 `events` 是一根**跨关卡、永不清理**的流水。如果进关卡就从 seq=0 拉，
- * 已经把上一关（甚至上一局同一关）的 `result` 重放一遍 —— 症状就是
- * **「一进新关就立刻通关、弹出结算页」**（2026-10-10 实测踩到的）。
- *
- * 外层传入服务端 startedAt 作为 runId，只回放同一关、同一轮的事件。
- * 同轮较晚进入的队友也能补到结果；旧轮迟到的消息会被过滤。
- * 未传 runId 的旧入口仍按 start / result / close 标记推算边界。
- *
- * 本文件**不 import 'cc'**，所以能在 Node 里直接单测（云接口塞个假 invoker 就行）。
+ * 使用 sinceSeq 增量轮询，网络失败不阻塞本地交互。
+ * runId 由服务端 startedAt 提供，仅回放同关同轮事件，避免旧结果误触发结算。
+ * 未提供 runId 的入口通过 start/result/close 推算轮次边界；选择原因见 server/README.md。
  */
 
 import type { CloudApi, RoomEvent } from '../common/CloudApi';
@@ -31,50 +14,23 @@ const IDLE_ROUNDS_BEFORE_SLOW = 6;
 
 /**
  * 进关探测时 event.pull 的页大小，与服务端 PULL_LIMIT 一致。
- * 拉满一页就说明后面可能还有，要接着拉。对不上会导致事件被跳过。
+ * 返回满页数据时继续拉取后续页；分页大小必须与服务端一致，避免跳过事件。
  */
 const PULL_PAGE_SIZE = 200;
 
 /** 同步用的控制事件（不是关卡操作，不会被 applyRemote 处理） */
 const START = 'start';
 const CLOSE = 'close';
-/**
- * 「我退出这一关了」—— 双人中途退出时广播，队友收到会提示并一起回房间页。
- *
- * **为什么不复用 `close`**：`close` 是卸载时就发的，**正常通关也会发**，
- * 单看它分不出「通关了」还是「中途跑了」。（按事件分：通关那支队友会先收到
- * `result`，但万一那条丢了，就把正常的通关误判成中途退出、直接把人踢回房间。）
- * 所以中途退出单独发一条，语义干净。
- */
+/** 独立的中途退出事件；close 也在正常通关卸载时发送，不能据此判断玩家退出。 */
 const LEAVE = 'leave';
 
-/**
- * 探测失败后隔多久再试（秒）。
- *
- * **为什么要重试**：原来的写法是「探测失败就整局不同步」—— 理由是宁可不同步、
- * 也不能把上一轮的事件回放进来。但代价太大：进关卡那一下云函数抖一下
- * （实测过 `-404012 polling exceed max timeout`，一次要 47 秒才认输），
- * 那一局你就**再也收不到对面任何东西**，症状是「对方通关了、我还卡在关卡里」。
- *
- * 稍后探测成功是**安全**的：`sinceSeq` 会被设成「本轮的开头」而不是「现在」，
- * 漏掉的事件补着回放一遍；自己做过的那几条靠 `consumed` 挡掉，不会重复。
- */
+/** 探测失败后延迟重试；成功时从本轮起点补放遗漏事件，已完成操作由 consumed 去重。 */
 const PROBE_RETRY_SEC = 3;
 
-/** 最多重试几次。试完还不行就真的不同步了 —— 不能对着一个挂掉的云一直打 */
+/** 探测重试次数上限，避免云服务持续不可用时无限发送请求。 */
 const MAX_PROBE_ATTEMPTS = 12;
 
-/**
- * 广播失败后重试几次、每次隔多久（毫秒，第 n 次等 n × 这个数）。
- *
- * **一次失败就放弃的话，这条操作就永久没了** —— 接收侧的 `pull` 会自愈
- * （游标不前进、下次重拉），但**发送侧没有第二次机会**。症状很典型：
- * 「我这边明明做了，对面说没做」—— 比如第 2 关 B 拼好拼图、A 那边还喊没拼好；
- * 或者一方通关了、对面一直不结算（丢的是那条 `result`）。
- *
- * 实测根因是云函数不稳（`-404012` 那种超时），但客户端不该把一次抖动
- * 放大成「这条操作丢了」。
- */
+/** 发送失败需显式重试，防止操作或结果遗漏；第 n 次重试等待 n × SEND_RETRY_MS 毫秒。 */
 const SEND_ATTEMPTS = 3;
 const SEND_RETRY_MS = 500;
 
@@ -91,12 +47,7 @@ function asNonNegativeNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
-/**
- * 网络上的 payload 是 unknown 的，先验形状再交给运行时。
- *
- * **认不出来的 type 直接丢**（返回 null）：对面可能是新版本、带了本地还不认识
- * 的事件类型，那种情况应该安静跳过，而不是把一整局搞崩。
- */
+/** 校验网络 payload，未知事件返回 null，兼容双方版本差异。 */
 export function toSyncEvent(event: RoomEvent): LevelSyncEvent | null {
   const payload = event.payload ?? {};
   switch (event.type) {
@@ -147,14 +98,7 @@ export function toSyncEvent(event: RoomEvent): LevelSyncEvent | null {
   }
 }
 
-/**
- * 算「本轮从哪条事件开始」。
- *
- * 从我的 `start` 往前扫：先退到本轮最早的 `start`，碰到 `result` / `close`
- * （上一轮的结束标记）就停。别的关卡的事件直接跳过。
- *
- * 两个客户端算出来的是同一个值 —— 规则只依赖日志内容，不依赖谁先谁后。
- */
+/** 从本轮 start 向前扫描至上一轮 result/close，取最早 start 作为边界；忽略其他关卡。 */
 export function currentRunStartSeq(
   events: RoomEvent[],
   levelId: string,
@@ -201,12 +145,7 @@ export class LevelSync {
     private readonly runId = '',
   ) {}
 
-  /**
-   * 进关卡时调一次：广播 `start`，再把「本轮从哪条开始」探测出来。
-   *
-   * 探测就是老老实实把房间流水拉一遍（只读、不回放）。一次进关卡拉一遍，
-   * 量很小；换来的是「不会重放上一轮的 result」。
-   */
+  /** 进关时发布 start 并探测本轮起点；只读取历史事件，不回放旧轮次结果。 */
   async begin(): Promise<void> {
     if (this.stopped || this.probing) return;
     this.probing = true;
@@ -269,12 +208,7 @@ export class LevelSync {
     return next;
   }
 
-  /**
-   * 广播 + 重试。**注意这里不检查 `stopped`** —— 通关那条 `result` 正好是
-   * 「广播完关卡马上就被拆掉」的场景（`handoffDelaySec` 是 0 的关卡甚至当帧就拆），
-   * 拆掉时 `stop()` 会把 `stopped` 置真；要是重试也认这个旗标，那条 `result`
-   * 就再也没机会送出去了。代价只是拆关卡后最多再打两次云调用，可以接受。
-   */
+  /** 重试不受 stopped 限制，确保通关后立即卸载时，未送达的 result 仍可完成有限重试。 */
   private async sendWithRetry(type: string, payload: Record<string, unknown>): Promise<number | null> {
     for (let attempt = 1; attempt <= SEND_ATTEMPTS; attempt += 1) {
       try {
@@ -367,11 +301,11 @@ export class LevelSync {
         // 服务端按 seq 升序给，这里也按序回放 —— 顺序反了会先看到「没道具」再看到「拿到道具」
         for (const raw of events) {
           this.sinceSeq = Math.max(this.sinceSeq, raw.seq);
-          // 别的关卡的事件跳过（房间可能已经换关了）
+          // 过滤其他关卡的事件，适用于房间已切换关卡的情况。
           if (this.stopped) break;
           if (raw.payload?.levelId !== this.levelId) continue;
           if (this.runId && raw.payload?.runId !== this.runId) continue;
-          // **队友中途退出**要交给关卡一声（提示 + 一起回房间），不能当普通控制事件丢掉
+          // 将队友中途退出事件传递给关卡，用于显示提示并返回房间，不按普通控制事件过滤。
           if (raw.type === LEAVE) {
             if (raw.seq > this.ignoreLeaveThroughSeq) this.onPeerLeft();
             continue;

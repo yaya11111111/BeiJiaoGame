@@ -1,5 +1,5 @@
 import { Color, Graphics, Label, Mask, Node, ScrollView, UITransform } from 'cc';
-import { COLOR, addLabel, makeButton, makePanel, uiNode } from './UiKitView';
+import { clearChildren, COLOR, addLabel, makeButton, makePanel, uiNode } from './UiKitView';
 
 /** 只展示已解锁的提示，不向运行时申请新提示。 */
 export class HintHistoryView {
@@ -15,7 +15,7 @@ export class HintHistoryView {
   close(): void { if (this.node.isValid) this.node.active = false; }
 
   open(hints: readonly string[], width: number, height: number): void {
-    for (const child of this.node.children.slice()) { child.removeFromParent(); child.destroy(); }
+    clearChildren(this.node);
     this.node.getComponent(UITransform)!.setContentSize(width, height);
     this.node.setSiblingIndex(this.node.parent!.children.length - 1);
     this.node.active = true;

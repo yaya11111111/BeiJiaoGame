@@ -1,11 +1,4 @@
-/**
- * 屏幕上的数字键盘，用来输数字密码（第 1 关的 241、第 3 关的 1012）。
- *
- * 为什么不用系统的输入框（EditBox）：密码盒是「按盒子上的键盘」这个意象，
- * 自绘的数字键盘更贴，而且预览和真机表现完全一致，不用赌原生组件在微信端的差异。
- *
- * 本文件 import 了 'cc'，所以文件名以 View.ts 结尾。
- */
+/** 自绘数字键盘，避免平台原生输入组件的行为差异。 */
 
 import { Label, Node, UITransform } from 'cc';
 
@@ -18,13 +11,7 @@ const BUTTON_H = 62;
 const GAP = 10;
 const PADDING = 22;
 
-/**
- * 键盘上的按键排布。'' 是删除，'back' 是返回。
- *
- * **没有提交键**：输满位数就直接提交 —— 真的密码盘就是这样，
- * 玩家少按一次，也不会出现「输完了还愣在那儿」。
- * 底行右边那个位置原本是提交，现在是返回。
- */
+/** 按键中空字符串表示删除，back 表示返回；输入满指定位数时自动提交。 */
 const KEYS: string[][] = [
   ['1', '2', '3'],
   ['4', '5', '6'],
@@ -48,13 +35,7 @@ export class NumberPadView {
 
   private entered: string[] = [];
   private digitCount = 3;
-  /**
-   * 这个键盘能不能「返回」关掉。
-   *
-   * 密码门（点某个装置弹出来的）能关；关卡自己的输入键盘（配置里写了
-   * `input: 'numberpad'`）是常驻的，关不掉 —— 那种情况返回键根本不用画，
-   * 画了就是个按不动的死键。
-   */
+  /** 装置键盘允许关闭；谜题键盘不显示返回键，显隐由关卡界面控制。 */
   private closable = false;
 
   constructor(parent: Node, onSubmit: (digits: string[]) => void, onCancel: () => void) {
@@ -99,7 +80,7 @@ export class NumberPadView {
 
   /** 当前已输入的数字，给界面外层做高亮之类的用 */
   getEntered(): string[] {
-    // 用 slice 而不是展开：展开在本项目的构建管线下有坑，见 common/Collections.ts
+    // 使用 slice 复制数组，避免展开语法的构建兼容性问题，详见 common/Collections.ts。
     return this.entered.slice();
   }
 
@@ -128,7 +109,7 @@ export class NumberPadView {
     const specs: ButtonSpec[] = [];
     for (const row of KEYS) {
       for (const key of row) {
-        // 不能返回的键盘不画返回键，省得留一个按不动的死键
+        // 不可关闭的键盘不显示返回键，避免出现无响应的操作入口。
         if (key === 'back' && !this.closable) continue;
         specs.push({ text: keyLabel(key), key });
       }
