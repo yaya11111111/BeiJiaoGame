@@ -158,13 +158,18 @@ interface Rect extends Point {
 
 type RoomExitDestination = 'mode' | 'home' | 'map' | 'levels' | 'collection' | 'records' | 'ranking' | 'partners' | 'settings';
 
-/** 每关通关漫画卡（正面）在 levels bundle 里的资源 key；6—10 关美术尚未提供。 */
+/** 每关通关漫画卡（正面）在 levels bundle 里的资源 key。 */
 const COMIC_CARD_ASSETS: Record<string, string> = {
   L01: 'details/L01_card_2',
   L02: 'details/L02_card_2',
   L03: 'details/L03_card_2',
   L04: 'details/L04_card_2',
   L05: 'details/L05_card_2',
+  L06: 'details/L06_card_2',
+  L07: 'details/L07_card_2',
+  L08: 'details/L08_card_2',
+  L09: 'details/L09_card_2',
+  L10: 'details/L10_card_2',
 };
 
 const MAP_EGG_STORE = 'bjg:map-achievements';
