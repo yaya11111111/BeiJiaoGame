@@ -1,25 +1,6 @@
 /**
- * 把关卡挂到外层界面（E 的地图页）上的那一个入口。
- *
- * 在此之前，D 的关卡模块只有「自己挂自己」的开发入口（LevelBootView 的
- * AUTO_BOOT_LEVEL），没有任何一条路能从 E 的地图点进来 —— 地图点节点之后
- * 只会进一个占位页。这个文件就是那条缝：建节点、挂 LevelView、把结果递回外层。
- *
- * E 那边只要调一次：
- *
- * ```ts
- * mountLevel({
- *   levelId: node.levelId,
- *   hideWhileMounted: this.root,   // 外层这一层先藏起来，退出时自动恢复
- *   onComplete: (r) => this.setState(completeLevel(this.state, r.levelId, r.elapsedSec, r.unlockedNodeIds)),
- * });
- * ```
- *
- * 分工边界：本文件**不碰外层的任何节点内容** —— 只把 E 给的那个节点整个藏起来，
- * 以及把关卡的结果原样递出去。结算页长什么样、进度怎么存，是 E 和 C 的事。
- *
- * 命名注意：本文件 import 了 'cc'，所以文件名必须以 View.ts 结尾
- * （理由见 LevelView.ts 顶部的注释）。
+ * 管理关卡挂载、卸载与外层结果回调。
+ * 挂载期间隐藏外层节点，卸载时恢复原状态；不修改外层节点内容。
  */
 
 import { Color, Graphics, Node, director, view } from 'cc';
@@ -30,22 +11,14 @@ import { COLOR, CORNER_BUTTON_H, CORNER_MARGIN, addLabel, cornerY, makeButton, m
 import type { PlayMode } from '../common/LevelTypes';
 
 /**
- * 兜底底色。
- *
- * A/B 的关卡图还没进 resources/，LevelView 的背景图加载不到时是**透明的** ——
- * 不铺这一层，E 的地图会整个透上来，看起来像关卡没挂上。
- * 这和 LevelView 自己画占位热点用的是同一个底色，视觉上是接续的。
+ * 背景资源缺失时使用的默认底色，防止下层地图透出。
+ * 与 LevelView 的占位背景保持一致。
  */
 const BACKDROP = COLOR.placeholderBg;
 
 /**
- * 通关后多久自动交回外层（秒）。
- *
- * **0 = 立刻切到 E 的结算页。** 2026-10-07 试玩后定的：D 不再画自己的通关结算层，
- * 通关就直接交给 E 那页（它已经有「本次用时 / 最好用时 / 收集线索」）。
- * 中间不要再垫任何秒数 —— 关卡里已经没有结算层可看了，垫出来的只是一张定格的场景图。
- *
- * 失败在下一帧交给外层结算，外层负责重试入口。
+ * 通关展示结束后移交外层结算页面的默认延迟（秒），0 表示不额外等待。
+ * 失败在下一帧移交外层，由外层提供重试入口。
  */
 const DEFAULT_HANDOFF_DELAY_SEC = 0;
 
@@ -56,10 +29,8 @@ const EXIT_NAME = 'LevelMount.exit';
 const EXIT_BUTTON_W = 132;
 
 /**
- * 「队友退出了关卡」那条通知停留多久再自动回房间（秒）。
- *
- * **不能立刻走** —— 立刻拆关卡的话玩家什么都看不到，只会莫名其妙发现自己
- * 回到房间页了，第一反应是「游戏坏了」。
+ * 队友退出提示的展示时长（秒）。
+ * 提示展示完成后返回房间，使玩家能够了解页面切换的原因。
  */
 const PEER_LEFT_EXIT_SEC = 1.6;
 
@@ -67,19 +38,13 @@ const PEER_LEFT_EXIT_SEC = 1.6;
 const MODAL_W = 460;
 const MODAL_H_CONFIRM = 190;
 const MODAL_H_NOTICE = 190;
-/**
- * 退出按钮的位置。
- *
- * 和 LevelView 里的「重玩」共用同一套角落算法（`safeInsets` + `cornerY`）：
- * 退出占 slot 0（最下面那个），重玩占 slot 1（它上面）。**两个文件必须用同一个
- * 函数算** —— 各写各的绝对坐标，改一边就错位了。
- */
+/** 退出占 slot 0，重玩占 slot 1；与 LevelView 共用 safeInsets 和 cornerY 定位。 */
 const EXIT_SLOT = 0;
 
 export interface LevelMountOptions {
   /** 关卡 id：GUIDE 或 L01~L10 */
   levelId: string;
-  /** 默认 solo。duo 要等 C 的房间服务就绪 */
+  /** 默认使用 solo；duo 模式需提供房间信息。 */
   playMode?: PlayMode;
   /** 双人房间码，用于服务端校验 level.submit。 */
   roomCode?: string;
@@ -91,13 +56,7 @@ export interface LevelMountOptions {
   startedAtMs?: number;
   autoHintsEnabled?: boolean;
   sfxEnabled?: boolean;
-  /**
-   * 从云端存档恢复（C 的 `save.load`）。**和 `startedAtMs` 二选一，这个优先。**
-   *
-   * `progress` 是 D 的 `getSnapshot()` 那份，服务端原样存、原样回。
-   * 恢复时 `elapsedSec` 直接用，不再从 `startedAtMs` 反推 —— 后者会把退出到
-   * 回来的那段时间也算进去（C 的存档口径是「冻结已用时间」）。
-   */
+  /** 恢复存档时优先使用 resume 的已用时间与局内快照，避免将离线时间计入用时。 */
   resume?: { elapsedSec: number; progress?: LevelProgressSnapshot };
   /** 之前已经发现过的彩蛋 id（E 的图鉴）。只用于累计数，本局彩蛋可重新触发 */
   knownEggIds?: string[];
@@ -109,15 +68,8 @@ export interface LevelMountOptions {
   /** 画热点调试框，A/B 量坐标时打开 */
   debugHotspots?: boolean;
   /**
-   * 外层那一层界面（E 传 `this.root`）—— **挂载期间整个藏起来，退出时自动恢复**。
-   *
-   * 为什么必须藏：两层 UI 同屏时，E 的按钮只是被「盖住」而**没被挡住** ——
-   * Cocos 只把触摸派发给最上面那个**注册了监听**的节点，而 E 的按钮都挂着
-   * TOUCH_END。不藏的话关卡里的点击会顺手把地图上的按钮也点掉。
-   * 不传就只能靠背面那层底色挡视觉，点击挡不住。
-   *
-   * 注意它**不是挂载点**：关卡节点一律建在 Canvas 下（见 canvasHost），
-   * 建成它的子节点再把它藏起来，关卡会跟着一起没。
+   * 挂载期间隐藏的外层节点，卸载时恢复。
+   * 关卡独立创建在 Canvas 下，不应作为此节点的子节点，以免一同被隐藏。
    */
   hideWhileMounted?: Node | null;
   /** **只有通关**才调。E 在这里接 completeLevel */
@@ -127,20 +79,13 @@ export interface LevelMountOptions {
   /** 超时 / 次数用完时交给外层结算；未提供时使用 onExit。 */
   onFailed?: (review: LevelReview) => void;
   /**
-   * 玩家自己点「退出」拆关卡时调一次 —— **没打完 / 失败了 / 通关了都会调**，
-   * `review.status` 告诉你当时是什么状态。
-   *
-   * **「该不该报埋点」由调用方看 `status` 决定**：只有 `'playing'` 才算中途退出，
-   * 结算页上那颗「退出」是「知道了」的意思，不该报。
-   * （以前这个判断做在挂载层里，结果双人「退出该回房间页」在失败/通关那两种
-   * 情况下根本轮不到回调 —— 埋点口径顺手把导航也管死了，属于越权。）
-   *
-   * 用不上可以不传 —— 退出本身就是拆关卡，外层界面自动露出来。
+   * 玩家主动退出时调用，成功、失败及进行中均可触发。
+   * 调用方通过 review.status 区分导航与埋点，仅 playing 状态记录中途退出。
    */
   onExit?: (review: LevelReview) => void;
   /** 退出按钮的文字。默认「退出」 */
   exitText?: string;
-  /** 通关后多久自动交回外层，默认 1.2 秒。见 DEFAULT_HANDOFF_DELAY_SEC */
+  /** 通关展示结束后移交外层的延迟，默认 0 秒，见 DEFAULT_HANDOFF_DELAY_SEC。 */
   handoffDelaySec?: number;
 }
 
@@ -150,7 +95,7 @@ interface MountedLevel {
   options: LevelMountOptions;
   /** 挂载期间被藏起来的外层节点，拆的时候要恢复 */
   hiddenHost: Node | null;
-  /** 藏它之前本来就是 active 的吗 —— 不是的话拆的时候别擅自打开 */
+  /** 记录隐藏前的 active 状态，卸载时据此恢复。 */
   hostWasActive: boolean;
   /** 通关后自动交回外层的回调；玩家自己点了退出就取消它 */
   handoff: (() => void) | null;
@@ -159,23 +104,15 @@ interface MountedLevel {
 /** 同一时间只允许挂一关 —— 换关就是整棵拆掉重挂 */
 let mounted: MountedLevel | null = null;
 
-/**
- * 挂载点：场景里的 Canvas。
- *
- * 必须挂在 Canvas 子树里 —— UI 相机只渲 Canvas 子树，挂到 Scene 根上什么都看不见。
- * 这和外层界面（AppShellView 也挂在 Canvas 上）是同一层，靠**后建的在上面**盖住它。
- *
- * 找不到就返回 null、让调用方走自己的兜底界面，而不是退回场景根 ——
- * 退回去只会得到「白屏、毫无线索」，不如直接说清楚。
- */
+/** UI 仅挂载到 Canvas；未找到时返回 null，由调用方处理失败，不回退至 Scene 根节点。 */
 function canvasHost(): Node | null {
   return director.getScene()?.getChildByName('Canvas') ?? null;
 }
 
 /**
- * 挂一关。返回 false 表示没挂上（拿不到挂载点），调用方该退回自己的兜底界面。
+ * 挂载指定关卡；无法获取挂载点时返回 false，由调用方处理失败。
  *
- * 已经挂着别的关就直接换掉：换关连配置都换了，走 reset 清不干净。
+ * 已有挂载实例时先卸载，再创建新实例，确保关卡配置及节点状态完整更新。
  */
 export function mountLevel(options: LevelMountOptions): boolean {
   unmountLevel();
@@ -256,13 +193,13 @@ export function unmountLevel(): void {
     record.view.unschedule(record.handoff);
   }
   record.handoff = null;
-  // 拆的过程中 runtime 可能还在跑（销毁要等帧末），别让它再打回来
+  // 节点销毁延迟至帧末执行，先解除回调，避免运行时继续触发结果通知。
   record.view.onFinish = null;
   record.view.onScore = null;
   record.view.onPeerLeft = null;
 
   // removeFromParent + destroy 必须成对：destroy() 是帧末才生效的，
-  // 只调它的话当帧 getChildByName 照样查得到（交接文档里记着的坑）
+  // 仅调用 destroy 时，当帧仍可通过 getChildByName 获取节点，因此先移出父节点。
   if (record.root.isValid) {
     record.root.removeFromParent();
     record.root.destroy();
@@ -278,15 +215,7 @@ export function mountedLevelId(): string | null {
   return mounted ? mounted.view.levelId : null;
 }
 
-/**
- * 关卡出结果了 —— 分清通关和失败，再决定要不要自动交回外层。
- *
- * LevelRuntime 每个结果只发一次（succeed 和 tick 里都有 status 守卫）。
- *
- * 这个函数是在 runtime 的事件派发**当中**被调用的（LevelView.notifyFinish），
- * 所以任何一步都不能就地拆节点：runtime 紧接着还要发一次 state:changed，
- * 就地拆的话适配层会在一棵已经拆掉的树上重绘。要走也排到下一帧再走。
- */
+/** 处理关卡结果并移交外层。回调发生在事件派发期间，卸载需延后，避免后续事件访问已销毁节点。 */
 function reportResult(record: MountedLevel, review: LevelReview): void {
   const won = review.status === 'success';
   if (!won) {
@@ -354,12 +283,7 @@ function exitLevel(record: MountedLevel): void {
   unmountLevel();
 }
 
-/**
- * 退出按钮。
- *
- * 做成一眼能看出是关卡界面的样子（跟关卡的按钮同一套配色），但**不能省** ——
- * 玩家进关卡之后没有别的路回地图：外层的界面这会儿正被藏着。
- */
+/** 退出按钮用于恢复被隐藏的外层页面。 */
 function buildExitButton(root: Node, record: MountedLevel): void {
   const size = view.getVisibleSize();
   const inset = safeInsets(size.width, size.height);
@@ -374,7 +298,7 @@ function buildExitButton(root: Node, record: MountedLevel): void {
     cornerY(size.height, inset, EXIT_SLOT),
     () => {
       if (record.view.isAwaitingResult() || record.view.isDetailOpen?.()) return;
-      // **双人先问一句**：退出会把队友一个人晾在关卡里，不是能顺手点错的操作。
+      // 双人退出影响双方流程，操作前显示确认提示，避免误触。
       // 单人不用问 —— 那只是回地图，没有第二个人受影响。
       if (record.options.playMode === 'duo') openExitConfirm(root, record);
       else exitLevel(record);
@@ -382,14 +306,7 @@ function buildExitButton(root: Node, record: MountedLevel): void {
   );
 }
 
-/**
- * 铺一层全屏模态层：压暗背景 + **吃掉所有点击**。
- *
- * 遮罩自己挂触摸监听这一招和 `DetailPopupView` 是同一个 —— Cocos 只把触摸
- * 派发给最上面那个注册了监听的节点，所以它顺手把下层的热点、HUD、退出按钮
- * 全挡掉了，不用额外的拦截组件。传了 `onBackdrop` 的话点遮罩就调它
- * （确认框用「点空白 = 取消」，通知层不给，点哪儿都不关）。
- */
+/** 全屏模态遮罩拦截下层触摸；提供 onBackdrop 时点击执行回调，否则不关闭。 */
 function openModalLayer(
   root: Node,
   name: string,
@@ -420,13 +337,7 @@ function openModalLayer(
   return { layer, close };
 }
 
-/**
- * 双人退出前的确认框。
- *
- * 确认之后：① 广播一条 `leave` 告诉队友（他那边会收到提示、一起回房间页）；
- * ② 走正常的退出流程（`exitLevel` → 外层的 `onExit` → 回房间页）。
- * **房间本身不退** —— 「离开房间」是房间页那颗按钮，是另一回事。
- */
+/** 确认后发送 leave 并退出关卡，队友收到提示后返回房间；不执行离开房间操作。 */
 function openExitConfirm(root: Node, record: MountedLevel): void {
   const { layer, close } = openModalLayer(root, 'exitConfirm');
 
@@ -444,10 +355,8 @@ function openExitConfirm(root: Node, record: MountedLevel): void {
 }
 
 /**
- * 「队友退出了关卡」的通知（对面点了退出并确认）。
- *
- * 停一下再走（`PEER_LEFT_EXIT_SEC`）—— 立刻拆关卡的话这条通知玩家根本看不到，
- * 只会莫名其妙发现自己回到房间页。按「默认返回房间」做的，所以不给按钮自己走。
+ * 队友退出提示的展示时长（秒）。
+ * 提示展示完成后返回房间，使玩家能够了解页面切换的原因。
  */
 function openPeerLeftNotice(root: Node, record: MountedLevel): void {
   const { layer, close } = openModalLayer(root, 'peerLeft', false);

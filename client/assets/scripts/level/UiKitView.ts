@@ -1,14 +1,4 @@
-/**
- * 关卡界面的共用零件：建节点、写字、做按钮、排按钮格子。
- *
- * 为什么单独拆出来：输入面板（数字键盘、表单）和 LevelView 都要用这些东西，
- * 复制一份的话改一个圆角要改好几处。和 LevelView 一样，本文件 import 了 'cc'，
- * 所以文件名以 View.ts 结尾，被主 typecheck 排除、走 typecheck:view。
- *
- * 这里的所有东西都只用 Graphics + Label + 触摸事件搭 —— 不用 EditBox 之类的
- * 原生输入组件。理由：这样在浏览器预览和真机上表现完全一致，也不用赌某个
- * 组件在微信端的实现差异。
- */
+/** 共用 UI 工具：节点、文本、按钮和网格；基于 Graphics、Label 和触摸事件实现。 */
 
 import { Color, Graphics, Label, Layers, Node, Tween, UITransform, sys, tween } from 'cc';
 
@@ -27,20 +17,7 @@ export const CORNER_BUTTON_H = 44;
 /** 同一侧上下两个角落按钮之间的间距 */
 export const CORNER_GAP = 8;
 
-/**
- * 算屏幕的安全区边距。
- *
- * 为什么需要：横屏手机上，屏幕最上沿是状态栏/刘海、最下沿是 home 指示条 ——
- * 贴边放的 HUD 会被压在里面看不见、或者点不到。
- *
- * 用 Cocos 的 `sys.getSafeAreaRect()`（官方文档里明确说支持微信 / 字节小游戏），
- * **不碰 `wx`** —— 这个模块有个铁律是「只有 CloudInvoker 碰 wx」，
- * 那样才能在 Node 里跑单测、也不用赌基础库差异。
- *
- * 非异形屏会返回和 visibleSize 一样大的矩形（边距全 0）✓。
- * 但为了防某些平台返回值不可靠，这里给边距加了个上限（各自方向的 12%）——
- * 宁可少留一点白，也不能让一个离谱的返回值把整个 HUD 推出屏幕。
- */
+/** 通过 sys.getSafeAreaRect() 计算 HUD 边距；单边最多占对应方向的 12%，防止异常值移出界面。 */
 export function safeInsets(width: number, height: number): SafeInsets {
   const raw = sys.getSafeAreaRect();
   const cap = (v: number, dim: number) => Math.max(0, Math.min(v, dim * 0.12));
@@ -52,14 +29,17 @@ export function safeInsets(width: number, height: number): SafeInsets {
   };
 }
 
-/**
- * 右上/左上角那一列按钮的 y 坐标：从屏幕底边往上数第 slot 个。
- *
- * 0 = 最底下那个（退出），1 = 它上面那个（重玩）。退出按钮在挂载层、
- * 重玩在关卡层，两个文件用同一个函数算，位置才对得上。
- */
+/** 右下按钮的纵向位置：slot 0 为退出，slot 1 为重玩，关卡与挂载层共用。 */
 export function cornerY(height: number, insets: SafeInsets, slot: number): number {
   return -height / 2 + insets.bottom + CORNER_MARGIN + CORNER_BUTTON_H / 2 + slot * (CORNER_BUTTON_H + CORNER_GAP);
+}
+
+/** 先移出父节点再销毁子节点，避免帧末销毁前仍能查询到旧内容。 */
+export function clearChildren(parent: Node): void {
+  for (const child of parent.children.slice()) {
+    child.removeFromParent();
+    child.destroy();
+  }
 }
 
 export const COLOR = {
@@ -195,12 +175,7 @@ export interface ButtonSpec {
   fontSize?: number;
 }
 
-/**
- * 一排/一格子按钮。
- *
- * 按钮的宽高由外面定，格子只负责按列数摆放和转发点击 —— 数字键盘和
- * 表单的选项列表都是它，省得两处各写一遍绘制和命中。
- */
+/** 按指定列数排列按钮并转发点击，供数字键盘和表单复用。 */
 export class ButtonGrid {
   readonly node: Node;
   private readonly buttons: Node[] = [];
@@ -295,12 +270,7 @@ export function makeButton(
   return node;
 }
 
-/**
- * 圆形按钮：一个圆 + 居中的字。矩形按钮用 `makeButton`。
- *
- * 字**折成两行**（「切换视角」→「切换 / 视角」）：四个字排一行会顶到圆边上 ——
- * 圆里能放字的有效宽度只有内接正方形（直径的 0.71 倍），排两行才能用上竖直空间。
- */
+/** 圆形按钮文字分为两行，例如“切换 / 视角”，避免超出圆形有效宽度。 */
 export function makeCircleButton(
   parent: Node,
   name: string,

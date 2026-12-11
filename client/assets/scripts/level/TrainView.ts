@@ -61,7 +61,6 @@ export class TrainView {
   private readonly run: Node;
   private readonly formal: Node;
   private readonly routeLabel: Label;
-  private readonly bLog: Label;
   private readonly bLogPanel: ReturnType<typeof scrollableText>;
   private bLogPage = 0;
   private logModel: TrainModel | null = null;
@@ -199,7 +198,6 @@ export class TrainView {
       this.showManualPage(true);
     });
     this.bLogPanel = scrollableText(records, 'sharedLog', 268, panelH - 174, 0, -7, 22, true);
-    this.bLog = this.bLogPanel.label;
     const pageY = -panelH / 2 + 30;
     this.olderLog = makeButton(records, 'olderLog', '较早记录', 122, 38, -65, pageY, () => {
       this.bLogPage++; this.renderLog();

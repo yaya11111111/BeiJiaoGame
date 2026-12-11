@@ -1,12 +1,4 @@
-/**
- * 云函数调用的封装。
- *
- * **平台无关**：真正调 `wx.cloud.callFunction` 的那一步是**注入**进来的
- * （见 `CloudInvoker.ts`），所以本文件既不 import cc、也不碰 wx —— 能在 Node 里
- * 直接跑单测，不用开编辑器、也不用真连上云环境。
- *
- * 和 C 的契约见 `server/API.md`。字段名改之前先改那边。
- */
+/** 平台无关的云接口封装，实际调用由 CloudInvoker 注入。字段约定见 server/API.md。 */
 
 /** 成功信封 */
 export interface CloudOk<T> {
@@ -39,7 +31,7 @@ export const CLOUD_CODE = {
 } as const;
 
 /**
- * 业务失败。调用方**按 code 分支，别拿 message 字符串比** ——
+ * 业务失败。调用方根据 code 判断错误类型，不依赖 message 文本匹配 ——
  * message 是给玩家看的，改文案不该让逻辑失效。
  */
 export class CloudError extends Error {
@@ -78,7 +70,7 @@ export interface GetViewResult {
   views: Record<string, { clues: Record<string, string> }>;
   /**
    * 答题通关的关有；**操作通关的关是 null**（客户端走 completes 热点那条路）。
-   * 不下发 answer —— 这是信息差玩法的口径，别指望在这儿拿到标准答案。
+   * 响应不包含 answer，以满足按视角分发线索的接口约定。
    */
   puzzle: {
     type: string;
@@ -92,7 +84,7 @@ export interface SubmitParams {
   levelId: string;
   /** 答题通关的关必传；操作通关的关不传 */
   answer?: CloudAnswer;
-  /** 关卡配了 requiredItems 时必传 —— 服务端拿不到背包，只能信客户端上报 */
+  /** 关卡配了 requiredItems 时必传 —— 服务端不持有本地背包状态，需由客户端提供 */
   inventory?: string[];
   /** 本局用时（毫秒）。**不传或 ≤0 视为未提供，不影响最好成绩** */
   elapsedMs?: number;
@@ -216,18 +208,10 @@ export interface ProgressEntry {
 
 export type ReportType = 'level:enter' | 'level:exit' | 'level:finish';
 
-/**
- * 房间里的一条同步事件（服务端 `events` 集合里的一条）。
- *
- * `seq` 是**房间内全序**，由服务端分配 —— 客户端按 seq 升序回放，就不会
- * 因为网络乱序把操作的应用顺序搞反。
- */
+/** 房间同步事件。seq 由服务端分配，客户端按升序回放。 */
 export interface RoomEvent {
   seq: number;
-  /**
-   * 服务端存的关卡 id（`pull` 会带回）。**老事件可能是空字符串**（这个字段
-   * 2026-10-10 才加），所以关卡侧一律读 `payload.levelId` 那份，不读它。
-   */
+  /** 服务端关卡 ID，旧事件可能缺失；回放过滤使用 payload.levelId。 */
   levelId?: string;
   /** 关卡自定义：pickup / use / reveal / scene / result … */
   type: string;
@@ -246,12 +230,7 @@ export interface RoomEvent {
 export class CloudApi {
   constructor(private readonly invoke: CloudInvoker) {}
 
-  /**
-   * 通用入口：调一个 action，成功返回 data，失败抛 CloudError。
-   *
-   * 用抛异常而不是返回信封，是因为调用方绝大多数情况下只关心"成功的那条路"，
-   * 每次判 ok 会把正常逻辑淹掉。需要按 code 分支的地方 catch 住判 `err.code`。
-   */
+  /** 成功返回 data，失败抛出 CloudError；调用方通过 err.code 区分错误。 */
   async call<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
     const envelope = await this.invoke(action, params);
 
@@ -269,12 +248,7 @@ export class CloudApi {
     return this.call<GetViewResult>('level.getView', { ...params });
   }
 
-  /**
-   * 提交答案 / 上报通关。
-   *
-   * **答错不是异常** —— 它返回 `{correct:false}`，不是 `ok:false`。
-   * 只有参数错、道具没凑齐（4002）、关卡缺失（4001）之类才抛。
-   */
+  /** 答错返回 { correct: false }；参数或业务条件错误才抛出异常。 */
   submit(params: SubmitParams): Promise<SubmitResult> {
     return this.call<SubmitResult>('level.submit', { ...params });
   }
@@ -285,15 +259,8 @@ export class CloudApi {
   }
 
   /**
-   * 把一次操作广播给房间里**另一个视角**（双人关卡的同步）。
-   *
-   * 服务端给每条事件分配一个全序 `seq`，客户端拿 `pull` 按 seq 回放。
-   * 类型由关卡自己定（`pickup` / `use` / `reveal` / `scene` / `result`），
-   * 服务端只当它是 `{ type, payload }` 原样存和转发。
-   *
-   * `levelId` 是**服务端字段**（2026-10-10 加的，见 `actions/event.ts`），
-   * 和 payload 里那份是两回事：服务端拿它按关过滤 / 清理，客户端回放读的是
-   * payload 里那份。传了才写得进 `events` 表，不传就是一串空字符串。
+   * 发布房间操作，由服务端分配 seq。
+   * levelId 为服务端字段；payload.levelId 供客户端回放过滤，两者均需传入。
    */
   publish(params: {
     code: string;
@@ -305,11 +272,8 @@ export class CloudApi {
   }
 
   /**
-   * 增量拉取房间事件。`sinceSeq` 传上次拿到的**最大** seq，只返回比它大的。
-   *
-   * 断线重连后用同一个 `sinceSeq` 接着拉，中间的事件一条都不会丢。
-   * 返回的 `lastSeq` 是**本页最后一条**的 seq（不是房间全局值）——
-   * 一次最多 200 条，条数打满时用它当新的 `sinceSeq` 再拉一次。
+   * sinceSeq 为已接收的最大序号，重连后沿用。
+   * lastSeq 是本页末尾序号；满 200 条时继续拉取，避免跳过后续事件。
    */
   pull(params: { code: string; sinceSeq: number }): Promise<{ events: RoomEvent[]; lastSeq: number }> {
     return this.call<{ events: RoomEvent[]; lastSeq: number }>('event.pull', { ...params });

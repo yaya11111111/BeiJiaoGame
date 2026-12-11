@@ -1,7 +1,7 @@
 import { Color, Graphics, Label, Mask, Node, Sprite, UITransform, view } from 'cc';
 import type { EventTouch, SpriteFrame } from 'cc';
 import { fitContain, mapRectIntoBox } from '../common/Coord';
-import { COLOR, addLabel, makeButton, uiNode } from './UiKitView';
+import { clearChildren, COLOR, addLabel, makeButton, uiNode } from './UiKitView';
 import type { FrameLoader } from './DetailPopupView';
 import { routePieceFits, routePuzzleSpec } from './RouteFragments';
 import type { RouteBookState } from './RouteFragments';
@@ -28,7 +28,7 @@ export class RoutePuzzleView {
     this.request += 1;
     if (this.node.isValid) {
       this.node.active = false;
-      for (const child of this.node.children.slice()) { child.removeFromParent(); child.destroy(); }
+      clearChildren(this.node);
     }
     if (this.hiddenExit?.isValid) this.hiddenExit.active = this.exitWasActive;
     this.hiddenExit = null;

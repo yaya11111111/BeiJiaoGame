@@ -1,19 +1,8 @@
-/**
- * 微信端的云函数调用绑定 —— **本工程里唯一碰 `wx` 的地方**。
- *
- * 为什么单独一个文件：
- * 1. `wx` 在小游戏里是全局的，工程里没有任何官方类型声明，Node 下又没有它；
- * 2. 把它收在这一个文件里，别处（包括 CloudApi）就都是平台无关的代码，
- *    能在 Node 里直接跑单测。
- *
- * **`wx.cloud.init()` 不在这里** —— 那是 E 的启动脚本负责的，全局只做一次。
- * 没 init 就调 `callFunction` 会直接失败，所以下面有个 `isCloudAvailable()`
- * 让调用方先问一句，而不是发一个必然失败的请求。
- */
+/** 微信云函数适配层；初始化由外层负责，CloudApi 通过注入保持平台无关。 */
 
 import { CLOUD_CODE, type CloudEnvelope, type CloudInvoker } from './CloudApi';
 
-/** 只声明我们用到的部分。装了官方类型包的话把这里换掉 */
+/** 仅声明当前使用的接口；引入官方类型包后可替换为对应类型。 */
 interface WxCloud {
   callFunction(options: { name: string; data?: unknown }): Promise<{ result?: unknown }>;
 }
@@ -24,25 +13,15 @@ interface WxGlobal {
 
 declare const wx: WxGlobal | undefined;
 
-/**
- * 云开发是否可用。
- *
- * 三种情况都返回 false，调用方据此走离线路径：
- * - 不在微信环境（**Cocos 的浏览器预览就没有 `wx`**，这条最常碰到）
- * - 基础库太旧，没有云开发
- * - E 的 `wx.cloud.init` 还没执行到
- */
+/** 检查 wx.cloud 接口是否存在；不验证云环境配置或初始化是否成功。 */
 export function isCloudAvailable(): boolean {
   return typeof wx !== 'undefined' && !!wx && !!(wx as WxGlobal).cloud;
 }
 
 /**
- * 我们自己的超时。**不要指望微信 SDK 那个** —— 它要 3 次 × 15 秒、约 47 秒才
- * 认输（`-404012 polling exceed max timeout retry`），玩家那 47 秒里一直卡着。
- *
- * 到点就**当作失败返回**，让上层尽快走离线路径。注意微信那边的请求本身
- * **取消不掉**（没有 abort 接口），它会继续在后台重试到自己的超时为止 ——
- * 所以下面给原 promise 挂了个空 catch，免得它后来 reject 变成"未处理的拒绝"。
+ * 客户端请求超时控制，避免 SDK 重试造成较长等待。
+ * 超时后向上层返回失败，由调用方执行降级处理。
+ * 底层请求无法通过此计时器取消，因此仍需捕获其后续拒绝，避免未处理的 Promise 拒绝。
  */
 const CALL_TIMEOUT_MS = 10000;
 const LONG_CALL_TIMEOUT_MS = 25000;
@@ -81,7 +60,7 @@ export function createWechatCloudInvoker(): CloudInvoker | null {
     let res: { result?: unknown };
     try {
       const pending = cloud.callFunction({ name: 'game', data: { action, params } });
-      // 我们超时先返回之后，微信那条请求还在跑；它最后失败时别冒成未处理拒绝
+      // 本地超时后底层请求仍可能继续执行；捕获其后续拒绝，避免未处理的 Promise 拒绝。
       pending.catch(() => {});
       res = await callWithTimeout(pending, action);
     } catch (error) {
@@ -101,7 +80,7 @@ export function createWechatCloudInvoker(): CloudInvoker | null {
     }
 
     // 云函数约定 res.result 就是信封（见 server/API.md 第 1 节）。
-    // 拿不到合法信封时不要抛 —— 包成 5000 的失败信封，让上层的错误处理只有一条路
+    // 响应格式无效时转换为错误码 5000 的失败响应，统一上层错误处理流程。
     const result = res && res.result;
     if (!result || typeof result !== 'object') {
       return { ok: false, code: CLOUD_CODE.INTERNAL, message: '云函数没有返回结果' };

@@ -1,21 +1,9 @@
-/**
- * 逐项选择的表单，用来填「引导关」那种有空要填的题。
- *
- * 为什么是**选**而不是**打字**：引导关三个空里两个是中文（"接线员""南门广场"），
- * 手机上打中文很别扭，而且打错一个字、多一个空格就判错，玩家会莫名其妙地卡住。
- * 给几个候选项让他选，既不用赌系统输入框在微信端的表现，候选项本身还能当干扰项用
- * —— 选错也是玩法的一部分，这跟设计稿里「红圆章是辨析项」是一个思路。
- *
- * 所有空一屏铺开，不做「点一行弹一层」的跳转：字段少（2~4 个），
- * 铺开更直观，也少一层状态要维护。
- *
- * 本文件 import 了 'cc'，所以文件名以 View.ts 结尾。
- */
+/** 多字段选择表单，使用候选项避免移动端文字输入差异。 */
 
 import { Label, Node, Tween, UITransform, Vec3, tween } from 'cc';
 
 import type { InputSpec } from '../common/LevelTypes';
-import { ButtonGrid, COLOR, addLabel, makeButton, makePanel, uiNode } from './UiKitView';
+import { clearChildren, ButtonGrid, COLOR, addLabel, makeButton, makePanel, uiNode } from './UiKitView';
 
 const PANEL_WIDTH = 960;
 const PADDING = 24;
@@ -46,8 +34,8 @@ export class FormPanelView {
     this.onIncomplete = onIncomplete;
 
     this.node = uiNode('formPanel', parent, PANEL_WIDTH, ROW_HEIGHT, 0.5, 0.5);
-    // 面板自身吃掉触摸：点面板空白处不该穿透到下面那层「点空白」，
-    // 否则玩家点在两行选项之间面板就自己收起来了。关面板只认面板外的点击。
+    // 面板拦截触摸事件，避免点击字段间的空白区域时触发下层关闭逻辑。
+    // 仅点击面板外部区域时关闭表单。
     this.node.on(Node.EventType.TOUCH_END, () => {}, this);
     // 内容每帧重建，所以单独放一层，重建时只清这一层
     this.body = uiNode('body', this.node, PANEL_WIDTH, ROW_HEIGHT, 0.5, 0.5);
@@ -91,7 +79,7 @@ export class FormPanelView {
   }
 
   private render(): void {
-    this.clearBody();
+    clearChildren(this.body);
 
     if (this.fields.length === 0) return;
 
@@ -174,17 +162,10 @@ export class FormPanelView {
       this.onIncomplete();
       return;
     }
-    // 拷贝一份再交出去，避免调用方改了这里的状态
+    // 传递状态副本，避免调用方修改面板内部状态。
     const values: Record<string, string> = {};
     for (const field of this.fields) values[field.label] = this.chosen[field.label];
     this.onSubmit(values);
   }
 
-  private clearBody(): void {
-    // 先摘再销毁：destroy() 是帧末生效的，只调它的话当帧还查得到旧节点，会叠出重复内容
-    for (const child of this.body.children.slice()) {
-      child.removeFromParent();
-      child.destroy();
-    }
-  }
 }
