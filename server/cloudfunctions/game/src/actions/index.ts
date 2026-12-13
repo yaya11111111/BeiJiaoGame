@@ -9,10 +9,8 @@ import * as room from './room'
 import * as level from './level'
 import * as event from './event'
 import * as progress from './progress'
-import * as feedback from './feedback'
 import * as library from './library'
 import * as save from './save'
-import * as admin from './admin'
 import * as rank from './rank'
 import * as partner from './partner'
 import * as media from './media'
@@ -52,18 +50,11 @@ export const ACTIONS: Record<string, Handler> = {
   'progress.get': progress.get,
   'progress.save': progress.save,
 
-  // 第 8 周新增：玩家反馈（FR-14）
-  'feedback.submit': feedback.submit,
-
   // 2026-11-27 新增：用户生成内容（昵称/头像）合规
   // 头像：先签发临时路径，客户端上传到 quarantine/，再由服务端调微信 imgSecCheck；
   // 审核通过后才写进 users.avatarUrl（auth.updateProfile 会再校验一次凭证）。
   'media.prepareUpload': media.prepareUpload,
   'media.auditImage': media.auditImage,
-  // 玩家反馈截图：不做内容审核；服务端校验格式和归属后转存到私有 feedback/ 目录，
-  // 只有 admin.feedback.list 会给管理员签发短时预览链接
-  'media.prepareFeedbackUpload': media.prepareFeedbackUpload,
-  'media.completeFeedbackUpload': media.completeFeedbackUpload,
 
   // 第 8 周新增：跨关收藏与图鉴彩蛋（FR-11 / FR-12 / FR-13）
   'library.get': library.get,
@@ -73,15 +64,6 @@ export const ACTIONS: Record<string, Handler> = {
   'save.write': save.write,
   'save.load': save.load,
   'save.clear': save.clear,
-
-  // 第 8 周新增：管理端（反馈查看，仅 admins 名单）
-  // 注意不是 feedback.list —— 那个名字留给「玩家看自己的反馈」
-  'admin.whoami': admin.whoami,
-  'admin.feedback.list': admin.list,
-  // 第 9 周补录：一次性回填单人榜（仅 admins，默认 dryRun）
-  'admin.backfillSoloScores': admin.backfillSoloScores,
-  // 第 9 周补录：按 LEVEL_ORDER 补历史进度缺行（仅 admins，默认 dryRun，只增不减）
-  'admin.repairProgress': admin.repairProgress,
 
   // 第 9 周新增（2026-11-19）：排行榜 / 双人搭档档案
   // 这两个接口的写入都在服务端内部完成（level.submit），没有单独的写接口 ——

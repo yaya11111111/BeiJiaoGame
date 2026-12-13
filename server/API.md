@@ -1,6 +1,6 @@
-# 《知行谜站》后端接口契约 v3.13
+# 《知行谜站》后端接口契约 v3.14
 
-负责人：C　｜　状态：**2026-11-29 v3.13 房间快照带头像 / 搭档档案实时资料 / 昵称全库唯一**　｜　调用方：D（关卡模块）、E（外层页面）
+负责人：C　｜　状态：**2026-12-02 v3.14 移除反馈与管理端（反馈改走微信自带入口）**　｜　调用方：D（关卡模块）、E（外层页面）
 
 > 这份文件是 D 和 E 的开工依据。**接口名、字段名一旦改动，必须在这里先改并通知 D、E**，不要只在代码里改。
 >
@@ -168,7 +168,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 | code | 含义 | 客户端建议处理 |
 |---|---|---|
 | 1001 | 拿不到用户身份 | 提示重新进入小游戏 |
-| 1002 | 没有管理权限（openid 不在 `admins` 名单里） | 管理端接口专用，玩家侧不会遇到；开发期直接看 message |
+| ~~1002~~ | ~~没有管理权限~~ | **已废弃**（v3.14 移除管理端接口，保留码位不复用） |
 | 2001 | 房间不存在 | 提示检查房间码 |
 | 2002 | 房间已满（每间最多 2 人） | 提示换一个房间 |
 | 2003 | 房间已关闭 | 回首页 |
@@ -191,7 +191,7 @@ npm run build            # 等价于 tsc -p tsconfig.json
 > v3.11 内容安全相关接口的完整接入步骤见 **`内容安全审核与媒体上传-接入说明.md`**（同目录）。
 > v3.13 房间头像 / 搭档档案 / 昵称唯一的客户端改法见 **`头像与昵称同步-接入说明.md`**（同目录）。
 
-## 3. 数据表（云开发数据库，共 13 个集合）
+## 3. 数据表（云开发数据库，v3.14 起在用 10 个集合）
 
 ### `users` — 用户档案
 `_id` 就是 openid。
@@ -291,23 +291,6 @@ npm run build            # 等价于 tsc -p tsconfig.json
 
 > 服务端 `room.ts` 里另有一份 `LEVEL_ORDER`（`GUIDE, L01…L10`），**只用于房间选关的顺序和「最远通关的下一关」推导**，和客户端那份 `LEVEL_ORDER`（算结算页下一关）用途不同。加新关时两份都要更新，且**必须先有配置和种子**。
 
-### `feedbacks` — 玩家反馈（v3.3 / FR-14）
-`_id` 由服务端自动生成。
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `openid` | string | 服务端注入，不信任客户端 |
-| `category` | string | `bug` / `stuck` / `suggestion` / `newmode` |
-| `content` | string | 5–300 字 |
-| `screenshotFileId` | string | 云存储 `feedback/` 目录的 fileID，可空 |
-| `levelId` / `levelTitle` / `mode` / `viewId` / `page` / `roomCode` | string | 从 `context` 展平，便于后台筛选 |
-| `clientVersion` / `submittedAt` | string / number | 排查用；`submittedAt` 是客户端时间，仅参考 |
-| `createdAt` | number | 服务端时间，**统计以它为准** |
-| `status` | string | `open`（默认）/ `triaged` / `fixed` / `closed`，C 后台改 |
-
-索引：`createdAt` 倒序、`category`、`levelId`、`openid+createdAt`。玩家侧**不提供**「我的反馈列表」；
-管理端查看见 `admin.feedback.list`（v3.4）。
-
 ### `libraries` — 跨关收藏与图鉴彩蛋（v3.3 / FR-11/12/13）
 `_id` = openid，一人一条。
 
@@ -336,21 +319,6 @@ npm run build            # 等价于 tsc -p tsconfig.json
 > **唯一索引必须建 `pairKey + levelId`**，否则 `save.load` 会退化成全表扫，且重复开同关可能刷出多份存档。
 >
 > 存档和「断线重连」是两件事：断线重连房间还在、数据还在客户端内存里，W8 沿用 E 的本地 `DuoSessionSnapshot`；本集合只负责**跨会话**的保存退出 / 读取存档。
-
-### `admins` — 管理端白名单（v3.4）
-`_id` = openid，一人一条。名单里的人才调得动 `admin.*`。
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| `openid` | string | 与 `_id` 相同，方便导出和排查 |
-| `enabled` | boolean | `false` = 收回权限但保留记录。判定用 `!== false`，老文档漏写这个字段也算启用 |
-| `note` | string | 备注（谁、什么时候加的） |
-| `createdAt` | number | 毫秒时间戳，仅记录 |
-
-初始名单 3 人，种子文件 `server/seeds/admins.seed.json`（JSONL，控制台导入选 Upsert）。
-**加人 / 停用只改这个集合，不需要重新部署云函数**。
-
----
 
 ### `scores` — 排行榜成绩（**v3.8 正式，需建表；v3.9 双人改一队一条**）
 
@@ -398,20 +366,6 @@ npm run build            # 等价于 tsc -p tsconfig.json
 
 > 为什么按 fileID 的 sha256 建索引，而不是加复合索引：`_id` 是天然唯一键，
 > 不需要在控制台额外建索引，也不会因为索引没建而全表扫。
-
-### `feedback_uploads` — 反馈截图票据（**v3.11 新增，需建表**）
-
-| 字段 | 说明 |
-|---|---|
-| `_id` | 32 位 hex 票据 |
-| `openid` / `cloudPath` / `expiresAt` | 归属与 10 分钟有效期 |
-| `status` | `issued` → `processing` → `ready` → `submitted`（失败为 `failed`） |
-| `sourceFileID` / `feedbackFileID` | 用户上传的原图 / 服务端转存到私有 `feedback/` 目录后的 fileID |
-
-> 反馈截图**不做内容审核**（是玩家主动交给管理员的材料），但票据保证
-> 「这条 fileID 是本人刚传上来的」，防止拿任意 fileID 往反馈里塞别人的图。
-
----
 
 ## 4. 接口明细
 
@@ -461,13 +415,6 @@ npm run build            # 等价于 tsc -p tsconfig.json
 - 违规 → `3002`；格式/大小/尺寸不合规 → `3003`；票据不是本人的、过期的、fileID 不匹配 → `3004`
 - 同一票据重复调用是幂等的，直接返回第一次的结果，不会重复审核、不会重复扣额度
 - 限制：≤ 1MB、宽 ≤ 750、高 ≤ 1334，只收 JPG / PNG / GIF
-
-#### `media.prepareFeedbackUpload` + `media.completeFeedbackUpload`
-反馈截图专用，**不做内容审核**，只验证「是本人刚传的 + 是张合法图片」。
-- `prepareFeedbackUpload` 入参 `{}` → 出参 `{ ticketId, cloudPath, expiresAt }`
-- `completeFeedbackUpload` 入参 `{ ticketId, fileID }` → 出参 `{ fileID, ticketId, uploaded: true }`，
-  服务端把图转存到私有 `feedback/` 目录（**客户端无读权限**）
-- 限制：≤ 5MB、宽高 ≤ 4096，只收 JPG / PNG / GIF；票据无效 → `3001`
 
 ### 房间
 
@@ -791,72 +738,6 @@ npm run build            # 等价于 tsc -p tsconfig.json
 
 > ~~`progress.nextLevel`~~ **v2 已删除**。「下一关是哪关」由客户端本地 `LEVEL_ORDER`（common/LevelConfig.ts）计算，服务端不再保存关卡顺序。
 
-### 反馈（v3.3 / FR-14）
-
-#### `feedback.submit`
-- 入参（**完全按 E 已实现的 `Feedback.ts`**）：
-  `{ category, content, screenshotFileId, context: { levelId, levelTitle, mode, viewId, page, roomCode, submittedAt }, clientVersion }`
-  - `category`：`bug` / `stuck` / `suggestion` / `newmode`
-  - `content`：5–300 字
-  - **`screenshotFileId` + `screenshotTicketId`（v3.11 起）**：带图必须两个都传，且必须成对。
-    流程是 `media.prepareFeedbackUpload` → `wx.cloud.uploadFile` → `media.completeFeedbackUpload`
-    → 把返回的 fileID 和票据 id 一起传给 `feedback.submit`。**只传 `screenshotFileId` 不传票据 → 3001**，
-    这样别人没法拿任意 fileID 往反馈里塞图。不带图就两个都不传
-  - `context` 整体可选，缺字段按空串处理，不逐个报参数错。
-    **v3.11 起 context 走白名单**：`levelId` 必须在 `LEVEL_ORDER` 里、`mode` 只收 `solo|duo`、
-    `viewId` 只收 `A|B`、`page` 只收 `[a-z0-9_-]{1,32}`、`roomCode` 必须是 6 位房间码、
-    `clientVersion` 只收 `[a-z0-9._-]{1,32}`；不合规的值**静默存空串**（不报错，避免整条反馈提交失败）。
-    `levelTitle` 不再接受客户端传值，一律由服务端按 `levelId` 查 `levels`
-- 出参：`{ feedbackId, createdAt }`
-- 服务端补 `openid` / `createdAt` / `status:'open'`。`submittedAt` 只存不用，统计以 `createdAt` 为准
-- 带图时 `feedbackId` 固定为 `fb_<ticketId>`：同一票据重复提交（网络重试）**不会产生第二条反馈**
-- `category` 不在枚举、`content` 长度不对 → **3001**（message 会原样显示在 E 的表单下方，写人话）
-- **首版不提供 `feedback.list`**：反馈只给 C 看，C 直接在控制台查集合。玩家之间不该互看反馈，E 不做「我的反馈列表」页，界面上的「已提交」只是本机回执
-- 管理端查看方式见下面 `admin.feedback.list`（v3.4）。**玩家侧的 `feedback.list` 仍然不做**
-
-### 管理端（v3.4，仅 `admins` 名单）
-
-> 命名提醒：管理端列表叫 `admin.feedback.list`，**不叫 `feedback.list`**。
-> E 的《接口需求》§1.3 已经把 `feedback.list` 定义成「玩家看自己的反馈」，
-> 同名会让「越权读全量」变得很难发现。
-
-#### `admin.whoami`
-- 入参：无
-- 出参：`{ openid, isAdmin }`
-- **不设权限**，就是给配名单的人自查用的：把 openid 导进 `admins` 后跑一次，确认 `isAdmin: true`
-- 排查 1002 时先用它，别靠列表报错反推
-
-#### `admin.feedback.list`
-- 入参：`{ status?, category?, levelId?, limit?, before? }`，全部可选
-  - `status`：`open` / `triaged` / `fixed` / `closed`
-  - `category`：`bug` / `stuck` / `suggestion` / `newmode`
-  - `limit`：默认 20，**上限 100**（超过按 100 取）
-  - `before`：`createdAt` 游标，返回**严格小于**它的记录；首页不传
-- 出参：`{ list: [...], hasMore, nextBefore }`
-  - `list[]`：`{ feedbackId, openid, category, content, screenshotFileId, screenshotTempUrl, levelId, levelTitle, mode, viewId, page, roomCode, clientVersion, submittedAt, createdAt, status }`
-  - **`screenshotTempUrl`（v3.11）**：反馈截图的临时预览链接，**10 分钟有效**，每次拉列表重新签发。
-    反馈截图存在客户端读不到的私有 `feedback/` 目录，只有这里会给管理员换成可访问的 URL；
-    签发失败时是空串（正文照常显示）。字段一定存在，不用判 `undefined`
-  - `hasMore`：多取一条判断，`true` 时客户端/调用方立即用 `nextBefore` 再拉一页
-  - `nextBefore`：本页最后一条的 `createdAt`；空页原样返回传入的 `before`，不会卡死
-- 按 `createdAt` 倒序。**用游标不用 skip** —— 反馈持续新增，skip 分页会被新数据顶出重复项
-- 调用者不在 `admins` 名单（或 `enabled: false`）→ **1002**
-- 查看方式 A（不经过本接口）：云开发控制台 → 数据库 → `feedbacks`，按 `createdAt` 排序；改 `status` 也在控制台改
-
-#### `admin.repairProgress`（v3.9，2026-11-26）
-- 入参：`{ dryRun? }`，**默认 `dryRun: true`**（只统计不写），显式传 `dryRun: false` 才落库
-- 作用：按 `LEVEL_ORDER` 修历史进度里的「洞」—— 玩家最远已到第 N 关，但 0..N 之间缺 `progress` 行
-  （典型现场：有 `L06` 没有 `L05`，导致房间选关列表出现 `0 1 2 3 4 6`）
-- 出参：`{ dryRun, scanned, players, filled, dupGroups, unknownStatus, sample, duplicateSample }`
-  - `filled`：补了多少条缺行（都补成 `unlocked`）
-  - `dupGroups` / `duplicateSample`：同一玩家同一关有多条记录，**只报告 `_id` 不删除**（删数据不可逆，交给人工）
-  - `unknownStatus`：`status` 不是 `unlocked`/`cleared` 的脏行数，只统计
-- 口径：**只增不减** —— 不覆盖 `cleared`、不动 `bestTimeMs`、不删任何行、跳过 `GUIDE`
-- 仅管理员，非名单 → **1002**
-- 跑法：微信开发者工具运行小游戏时的调试器 Console → `await api('admin.repairProgress', {})` 看报告，
-  确认后 `await api('admin.repairProgress', { dryRun: false })`
-
-
 ### 收藏与图鉴彩蛋（v3.3 / FR-11 / FR-12 / FR-13）
 
 #### `library.add`
@@ -1060,19 +941,17 @@ L06 却有一条 unlocked（在 L06 里提交失败/超时也会留下）。这�
 
 | 集合 | 权限 | 原因 |
 |---|---|---|
-| `users` / `rooms` / `progress` / `events` / `levels` / `feedbacks` / `libraries` / `saves` | 收紧到「仅管理端可读写」 | 客户端**不直连数据库**，全部走云函数 |
+| `users` / `rooms` / `progress` / `events` / `levels` / `libraries` / `saves` | 收紧到「仅管理端可读写」 | 客户端**不直连数据库**，全部走云函数 |
 
-> v3.3 新增的 3 个集合也要在控制台**手工建**（新建集合不会自动出现），权限同上。
-> 索引：`feedbacks`（`createdAt` 倒序 / `category` / `levelId` / `openid+createdAt`）、
-> **`saves`（`pairKey + levelId` 唯一）**、`libraries` 按 `_id` 主键查不需要额外索引。
+> v3.3 新增的集合也要在控制台**手工建**（新建集合不会自动出现），权限同上。
+> 索引：**`saves`（`pairKey + levelId` 唯一）**、`libraries` 按 `_id` 主键查不需要额外索引。
 >
-> v3.4 再增 `admins`（`_id` = openid）。**权限必须收到「仅管理端可读写」** ——
-> 客户端能写这个集合就等于人人可给自己提权。初始 3 人用
-> `server/seeds/admins.seed.json` 导入（Upsert）。
+> **v3.14 起 `feedbacks` / `admins` / `feedback_uploads` 三个集合已不再使用**（反馈改走微信自带入口、
+> 管理端接口整体移除）。存量数据可以留着备查，但不要再往里写；云函数已经没有任何代码会读它们。
 
 **客户端一律不许直接读写数据库**，只能调云函数。否则「只下发当前视角线索」这条约束会被绕过。
 
-### 云存储（头像 / 反馈截图，**v3.11 改为「隔离区 + 服务端转存」**）
+### 云存储（头像，**v3.11 改为「隔离区 + 服务端转存」**）
 
 **旧做法（v3.10 及以前）**：客户端 `wx.cloud.uploadFile` 直传 `avatars/`，把 fileID 交给 `auth.updateProfile`。
 问题是服务端完全不校验来源和内容 —— 客户端能往资料里塞任何 `cloud://` 路径，也能传任意图片。
@@ -1096,21 +975,21 @@ auth.updateProfile(avatarUrl = 审核通过的 fileID)
 
 需要在控制台做三件事：
 
-1. **建集合**：`media_audits`、`feedback_uploads`，权限都收紧到「**仅管理端可读写**」（客户端只能经云函数）。
+1. **建集合**：`media_audits`，权限收紧到「**仅管理端可读写**」（客户端只能经云函数）。
 2. **配存储安全规则**：云开发控制台 → 云存储 → **权限设置 → 安全规则**，粘贴
    `server/cloud-storage-security-rules.json` 的内容：
 
    ```json
    {
      "read": "/^avatars\\//.test(resource.path)",
-     "write": "resource.openid == auth.openid && (/^quarantine\\//.test(resource.path) || /^feedback_uploads\\//.test(resource.path))"
+     "write": "resource.openid == auth.openid && /^quarantine\\//.test(resource.path)"
    }
    ```
 
-   规则含义：`avatars/` 所有人可读；客户端只能写自己 `quarantine/`、`feedback_uploads/` 下的对象；
-   `feedback/`、`avatars/` 的写入只有云函数能做（云函数用管理端身份，不受这条规则限制）。
+   规则含义：`avatars/` 所有人可读；客户端只能写自己 `quarantine/` 下的对象；
+   `avatars/` 的写入只有云函数能做（云函数用管理端身份，不受这条规则限制）。
    > 如果控制台报规则语法不通过，先用「自定义安全规则」的表达式形式逐条试，
-   > 并在真机上确认「客户端上传 quarantine → 失败」和「客户端读 feedback/ → 失败」这两条负向验证。
+   > 并在真机上确认「客户端上传 quarantine → 成功」和「客户端写 avatars/ → 失败」这两条正负向验证。
 3. **云函数 openapi 权限**：`cloudfunctions/game/config.json` 已经在仓库里，内容是
    `permissions.openapi = ["security.msgSecCheck", "security.imgSecCheck"]`。
    **这个文件必须和云函数一起上传**，否则 `cloud.openapi.security` 是 `undefined`，
@@ -1118,7 +997,7 @@ auth.updateProfile(avatarUrl = 审核通过的 fileID)
 
 其它与旧版一致的点：
 
-- **不用预建目录**：`avatars/`、`quarantine/`、`feedback/` 第一次上传会自动出现
+- **不用预建目录**：`avatars/`、`quarantine/` 第一次上传会自动出现
 - **环境要一致**：`wx.cloud.init` 的 `env` 必须和云函数同一个云开发环境，否则 fileID 换不出临时链接
 - **显示头像**：`avatarUrl` 现在是 `cloud://` fileID，**Cocos 不能直接加载**，必须先
   `wx.cloud.getTempFileURL` 换成 https 再交给图片组件；临时链接有有效期，重复进入时重新换一次
@@ -1138,15 +1017,6 @@ node server/seeds/build-seed.js
 - 输入：`client/assets/resources/configs/level.*.json`
 - 抽取规则：每个视角 `inspect` 热点的 `text` → `views.X.clues`；`puzzle`（含 answer/requiredItems/maxAttempts）原样拷贝；`rewards.progress` → `unlocks`
 - **加第 11 关及以后：先让 D 出配置和 `level.NN.json`，重跑脚本导入，再往服务端 `room.ts` 的 `LEVEL_ORDER` 和客户端 `LevelConfig.LEVEL_ORDER` 里加**；顺序反了会让房主选到一个点进去报「关卡数据缺失」的按钮
-
-### 管理端名单（`admins`）
-
-不是脚本生成的，是手写的一份 JSONL：`server/seeds/admins.seed.json`，
-在控制台 → `admins` → 导入 → 冲突处理 **Upsert**。改名单直接改集合文档，不用动代码：
-
-- 加人：新增一条 `{ _id: openid, openid, enabled: true, note, createdAt }`
-- 停用：把 `enabled` 改成 `false`（**别删文档**，留着才能查到是谁什么时候加过）
-- 验证：用那个微信号跑一次 `admin.whoami`，`isAdmin: true` 才算配好
 
 ## 8. 排行榜与双人搭档档案（**v3.9 已定稿并实现**）
 
@@ -1287,6 +1157,8 @@ score = max(0, 1000 - floor(timeMs / 1000))
 | v3.11 | 2026-11-27 | **用户生成内容合规（为了过微信审核）**：① 昵称写入前必过 `security.msgSecCheck v2`（`shared/contentSecurity.ts`），**fail-closed**，违规 3002、服务不可用 5001；老用户登录时补审，违规老昵称换成 `交大同学XXXX`；② 头像改为「隔离区 + 服务端转存」：`media.prepareUpload` 签票据 → 客户端传 `quarantine/` → `media.auditImage` 服务端 `imgSecCheck` + 转存 `avatars/`，`auth.updateProfile` 只接受审过的 `cloud://` fileID，否则 3004；③ 新增 `media.prepareFeedbackUpload` / `media.completeFeedbackUpload`，反馈截图走票据 + 转存私有 `feedback/`，`admin.feedback.list` 新增 `screenshotTempUrl`（10 分钟）；④ 新增 `media_audits` / `feedback_uploads` 两个集合与 `config.json`（openapi 权限）、云存储安全规则；⑤ `event.publish` 补 **type + payload 键双重白名单**（结 T4），`payload.levelId` 必须等于 `levelId`；⑥ `level.submit` 补**解锁校验**（结 T6，新错误码 **4004**）+ **双人房间校验**（2001/2004/3001）；⑦ `feedback.submit` 的 `context` 全字段白名单，`levelTitle` 改由服务端查库；⑧ 新错误码 3002 / 3003 / 3004 / 4004 / 5001；⑨ 自测补到 **167 条零失败**（新增 T6 / 房间校验 / 昵称审核 / 头像审核 / 反馈票据 / 事件白名单共 44 条） |
 | v3.12 | 2026-11-26 | **`event.publish` 兼容线路拼图同步事件 `routeBook`**（E/D 新前端 `LevelSync.ts` / `LevelView.ts` 已发，后端 v3.11 白名单会误报 3001）：① `ROOM_EVENT_TYPES` 加入 `routeBook`（白名单从 9 种变 10 种）；② payload 键白名单 `viewId / fragments / collected / assembled / active / levelId / runId`；③ 结构校验：`viewId ∈ {A,B}`、`fragments`/`collected` ≤3 项且只能是 `route_fragment_1/2/3`、`assembled ∈ {0,2,3}`、`active` 为 boolean，不满足报 3001；④ 该事件只做双人共享残片与拼合进度广播，**不参与判题**，无新错误码、无新集合 |
 | v3.13 | 2026-11-29 | **头像/昵称在三个页面之间对齐**：① 房间快照 `players[]` 新增 **`avatarUrl`**（只放行 `cloud://`，历史 https 外链给空串；`room.create`/`room.join` 写入，幂等重进会刷新，房间内改头像不实时同步）；② `partner.list` 的 `nickname`/`avatarUrl` 改为**实时查 `users`**（批量 `_.in`，≤1 次额外查询），不再吐通关那一刻的快照，查询异常回退快照；③ **昵称全库唯一**：`auth.updateProfile` 写库前查重（排除自己），被占 → 新错误码 **3005**；校验顺序 长度 → 内容安全 → 查重 → 头像审核；新用户随机昵称也会避重名；④ §8.6 新增 `users.nickname` 索引（唯一索引列为可选待办）；⑤ 头像存储路径改为 `avatars/<sha256(openid) 前16位>/`，避免头像 fileID 下发给别人时泄露 openid；⑥ 自测 174 → **193 条零失败**（新增 RM-01~06 / PT-01~04 / NK-01~09） |
+
+| v3.14 | 2026-12-02 | **反馈改走微信自带入口，整块移除服务端反馈与管理端**：① 删除 `actions/admin.ts` / `actions/feedback.ts`（源码与编译产物），action 表去掉 `feedback.submit`、`admin.whoami`、`admin.feedback.list`、`admin.backfillSoloScores`、`admin.repairProgress`、`media.prepareFeedbackUpload`、`media.completeFeedbackUpload` 共 7 条；② `media.ts` 只保留头像链路，反馈截图上传通道（含 5MB / 4096×4096 的未审核图片入口）整体删除；③ 云存储安全规则的 `write` 收窄为**只允许 `quarantine/`**，`feedback_uploads/` 不再放行；④ 集合 `feedbacks` / `admins` / `feedback_uploads` 停用（存量数据保留备查，云函数不再读写）；⑤ 错误码 1002 废弃但**码位不复用**；⑥ 自测 193 → **157 条零失败**（删掉 BKL-21 条、RP-6 条、FB-9 条） |
 
 ---
 

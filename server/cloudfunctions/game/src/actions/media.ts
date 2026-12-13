@@ -1,11 +1,10 @@
 /**
  * 用户图片上传。
  *
- * 头像：先进入 quarantine 临时目录，由服务端调用微信官方 imgSecCheck；通过后复制到 avatars/。
- * 反馈截图：不进行内容审核。用户上传到 feedback_uploads/ 后，由服务端校验文件格式和归属，
- *          再转存到 feedback/ 私有目录；管理员通过 admin.feedback.list 获取短时预览链接。
+ * 只服务头像：先进入 quarantine 临时目录，由服务端调用微信官方 imgSecCheck；
+ * 通过后复制到 avatars/。
  *
- * 当前小游戏只开放图片上传，不开放用户视频上传。
+ * 反馈已改用微信自带的反馈入口，服务端不再提供反馈截图上传通道。
  */
 
 import { createHash, randomBytes } from 'node:crypto'
@@ -15,7 +14,6 @@ import { approvedMediaDocId } from '../shared/contentSecurity'
 import type { ApiContext } from '../shared/types'
 
 const MAX_AVATAR_BYTES = 1024 * 1024
-const MAX_FEEDBACK_IMAGE_BYTES = 5 * 1024 * 1024
 const TICKET_TTL_MS = 10 * 60 * 1000
 
 function wxErrorCode(error: any): number | null {
@@ -90,10 +88,6 @@ async function deleteCloudFile(fileID: string): Promise<void> {
 
 async function updateAvatarTicket(ticketId: string, data: Record<string, unknown>): Promise<void> {
   await db.collection(C.mediaAudits).doc(ticketId).update({ data: { ...data, updatedAt: now() } })
-}
-
-async function updateFeedbackUpload(ticketId: string, data: Record<string, unknown>): Promise<void> {
-  await db.collection(C.feedbackUploads).doc(ticketId).update({ data: { ...data, updatedAt: now() } })
 }
 
 /** 申请头像审核的一次性上传路径，绑定当前 openid。 */
@@ -263,111 +257,5 @@ export async function auditImage(params: any, ctx: ApiContext) {
     }
     console.error('[media] avatar audit failed; image was not made available:', error)
     throw new ApiError(ERROR.CONTENT_REVIEW_UNAVAILABLE)
-  }
-}
-
-/** 申请反馈截图上传路径。此流程只验证用户归属和文件格式，不调用内容审核接口。 */
-export async function prepareFeedbackUpload(_params: any, ctx: ApiContext) {
-  const ticketId = randomBytes(16).toString('hex')
-  const cloudPath = `feedback_uploads/${ctx.openid}/${ticketId}.bin`
-  const ts = now()
-
-  await db.collection(C.feedbackUploads).doc(ticketId).set({
-    data: {
-      ticketId,
-      openid: ctx.openid,
-      cloudPath,
-      status: 'issued',
-      createdAt: ts,
-      updatedAt: ts,
-      expiresAt: ts + TICKET_TTL_MS,
-    },
-  })
-
-  return { ticketId, cloudPath, expiresAt: ts + TICKET_TTL_MS }
-}
-
-/**
- * 确认反馈截图上传完成并校验文件格式，再由服务端转存到私有 feedback/ 目录。
- * 不调用任何文本、图片或视频内容审核接口。
- */
-export async function completeFeedbackUpload(params: any, ctx: ApiContext) {
-  const ticketId = requireString(params, 'ticketId')
-  const sourceFileID = requireString(params, 'fileID')
-  if (!/^[a-f0-9]{32}$/.test(ticketId) || !sourceFileID.startsWith('cloud://')) {
-    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图上传信息无效' })
-  }
-
-  const ticket: any = await getDoc(C.feedbackUploads, ticketId)
-  if (!ticket || ticket.openid !== ctx.openid || typeof ticket.cloudPath !== 'string') {
-    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图上传凭证无效' })
-  }
-  if (!sourceFileID.endsWith(`/${ticket.cloudPath}`)) {
-    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图与上传凭证不匹配' })
-  }
-
-  if (ticket.status === 'ready' && ticket.sourceFileID === sourceFileID && ticket.feedbackFileID) {
-    return { fileID: ticket.feedbackFileID, ticketId, uploaded: true }
-  }
-  if (ticket.status !== 'issued' || typeof ticket.expiresAt !== 'number' || ticket.expiresAt < now()) {
-    await deleteCloudFile(sourceFileID)
-    throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图上传凭证已失效，请重新选择' })
-  }
-
-  await db.runTransaction(async (tx: any) => {
-    const freshRes = await tx.collection(C.feedbackUploads).doc(ticketId).get()
-    const fresh = freshRes && freshRes.data
-    if (!fresh || fresh.openid !== ctx.openid || fresh.status !== 'issued' || fresh.expiresAt < now()) {
-      throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图上传凭证已失效，请重新选择' })
-    }
-    await tx.collection(C.feedbackUploads).doc(ticketId).update({
-      data: { status: 'processing', sourceFileID, updatedAt: now() },
-    })
-  })
-
-  let feedbackFileID = ''
-  try {
-    const downloaded = await cloud.downloadFile({ fileID: sourceFileID })
-    const buffer: Buffer = downloaded && downloaded.fileContent
-    if (!Buffer.isBuffer(buffer) || buffer.length === 0 || buffer.length > MAX_FEEDBACK_IMAGE_BYTES) {
-      throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图为空或超过 5MB，请更换图片' })
-    }
-
-    const image = detectImage(buffer)
-    if (!image) {
-      throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图仅支持 JPG、PNG 或 GIF 图片' })
-    }
-    const dimensions = imageDimensions(buffer, image.contentType)
-    if (!dimensions || dimensions.width <= 0 || dimensions.height <= 0 || dimensions.width > 4096 || dimensions.height > 4096) {
-      throw new ApiError({ ...ERROR.PARAM_INVALID, message: '反馈截图尺寸不符合要求，请更换图片' })
-    }
-
-    // 由云函数服务端身份转存为正式反馈文件；客户端安全规则禁止读取 feedback/ 目录。
-    const finalPath = `feedback/${ctx.openid}/${ticketId}.${image.extension}`
-    const uploaded = await cloud.uploadFile({ cloudPath: finalPath, fileContent: buffer })
-    feedbackFileID = uploaded && uploaded.fileID
-    if (!feedbackFileID) throw new Error('feedback screenshot copy did not return fileID')
-
-    await updateFeedbackUpload(ticketId, {
-      status: 'ready',
-      sourceFileID,
-      feedbackFileID,
-      contentType: image.contentType,
-      fileSize: buffer.length,
-      uploadedAt: now(),
-    })
-    await deleteCloudFile(sourceFileID)
-    return { fileID: feedbackFileID, ticketId, uploaded: true }
-  } catch (error) {
-    if (feedbackFileID) await deleteCloudFile(feedbackFileID)
-    await deleteCloudFile(sourceFileID)
-    try {
-      await updateFeedbackUpload(ticketId, { status: 'failed' })
-    } catch (updateError) {
-      console.error('[media] failed to update feedback upload ticket:', updateError)
-    }
-    if (error instanceof ApiError) throw error
-    console.error('[media] feedback screenshot transfer failed:', error)
-    throw new ApiError({ ...ERROR.INTERNAL, message: '反馈截图上传失败，请稍后重试' })
   }
 }
