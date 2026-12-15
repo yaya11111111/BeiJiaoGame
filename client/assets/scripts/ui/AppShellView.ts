@@ -26,7 +26,6 @@ import { LEVEL_ORDER } from '../common/LevelConfig';
 import {
   AppState,
   CollectionEntry,
-  CampusGateView,
   completeMapAchievement,
   applyPlayerLibrary,
   applyPlayerStats,
@@ -39,7 +38,6 @@ import {
   formatTime,
   getMapNodes,
   getMapRegions,
-  getCampusGates,
   getSelectedMapNode,
   leaveRoom,
   applyCloudLevelList,
@@ -62,7 +60,6 @@ import {
   FEEDBACK_CATEGORIES,
   FeedbackContext,
   FeedbackReceipt,
-  feedbackContextSummary,
   feedbackCategoryLabel,
   formatFeedbackTime,
   loadFeedbackHistory,
@@ -88,7 +85,7 @@ import {
   PlayerLibrary,
   savePlayerLibrary,
 } from './PlayerLibrary';
-import { buildLevelRecordRows, buildRecordsSummary, formatTotalTime } from './Records';
+import { buildLevelRecordRows, buildRecordsSummary } from './Records';
 import {
   demoPartners,
   demoRanking,
@@ -123,10 +120,8 @@ import {
   uploadWechatCloudFile,
   initWechatCloud,
   resolveAvatarUrls,
-  resolveWechatImageUrl,
   requireWechatPrivacy,
   previewWechatImage,
-  wechatAvatarError,
 } from './WechatCloud';
 import { CloudApi, CloudError, type AdminFeedbackCategory, type AdminFeedbackItem, type AdminFeedbackStatus, type RoomSnapshot } from '../common/CloudApi';
 import { createWechatCloudInvoker } from '../common/CloudInvoker';
@@ -159,46 +154,21 @@ interface Rect extends Point {
 
 type RoomExitDestination = 'mode' | 'home' | 'map' | 'levels' | 'collection' | 'records' | 'ranking' | 'partners' | 'settings';
 
-/** 每关通关漫画卡（正面）在 levels bundle 里的资源 key；6—10 关美术尚未提供。 */
+/** 每关通关漫画卡（正面）在 levels bundle 里的资源 key。 */
 const COMIC_CARD_ASSETS: Record<string, string> = {
   L01: 'details/L01_card_2',
   L02: 'details/L02_card_2',
   L03: 'details/L03_card_2',
   L04: 'details/L04_card_2',
   L05: 'details/L05_card_2',
+  L06: 'details/L06_card_2',
+  L07: 'details/L07_card_2',
+  L08: 'details/L08_card_2',
+  L09: 'details/L09_card_2',
+  L10: 'details/L10_card_2',
 };
 
 const MAP_EGG_STORE = 'bjg:map-achievements';
-const MAP_EGG_TAP_TARGET = 3;
-
-interface RotatedCampusPoints {
-  southGate: Point;
-  westGate: Point;
-  eastGate: Point;
-  northGate: Point;
-  library: Point;
-  siyuan: Point;
-  fourthTeaching: Point;
-  eighthTeaching: Point;
-  lake: Point;
-  forest: Point;
-  eastBuilding: Point;
-  northTeaching: Point;
-  sports: Point;
-  serviceCenter: Point;
-  yifu: Point;
-}
-
-interface CampusBuildingSpec {
-  anchor: MapAnchor;
-  label: string;
-  width: number;
-  height: number;
-  offsetX: number;
-  offsetY: number;
-  fill: Color;
-  roof?: Color;
-}
 
 const C = {
   ink: new Color(31, 42, 51, 255),
@@ -225,12 +195,8 @@ const C = {
 export class AppShellView extends Component {
   private state: AppState = createInitialAppState();
   private root: Node | null = null;
-  private placedBuildingRects: Rect[] = [];
-  private placedLabelRects: Rect[] = [];
   private cloudApi: CloudApi | null = null;
   private cloudInitFailed = false;
-  // （原来这里有个 cloudLevels 缓存 level.list 的结果，只给已删掉的
-  //   persistCloudOperationCompletion 用，现在没人读了）
   private cloudRoom = false;
   private noticeText = '';
   private profileNoticeText = '';
@@ -253,11 +219,8 @@ export class AppShellView extends Component {
   private roomLeaveRequestPending = false;
   private roomExitDestination: RoomExitDestination | null = null;
   private profileNameDraft = '';
-  private profileAvatarSpriteFrame: SpriteFrame | null = null;
-  private profileAvatarSource = '';
   private avatarFrames = new Map<string, SpriteFrame>();
   private avatarLoading = new Set<string>();
-  private profileAvatarLoadStarted = false;
   private lastVisibleWidth = 0;
   private lastVisibleHeight = 0;
   private mapGrayFrame: SpriteFrame | null = null;
@@ -284,10 +247,8 @@ export class AppShellView extends Component {
   private mapTapStartLocal: Point | null = null;
   private mapEggHotspot: { interactionId: string; fx: number; fy: number } | null = null;
   private mapEggHotspotTimer: ReturnType<typeof setInterval> | null = null;
-  /** 地图彩蛋：点击次数 / 障碍物偏移 / 拖动状态 */
+  /** 地图彩蛋：点击次数与谜题进度 */
   private mapEggTaps: Record<string, number> = {};
-  private mapEggTapAt: Record<string, number> = {};
-  private mapEggOffsets: Record<string, Point> = {};
   private mapEggStage: Record<string, number> = {};
   private mapEggPuzzleOpen: string | null = null;
   private mapEggErrors: Record<string, number> = {};
@@ -325,7 +286,6 @@ export class AppShellView extends Component {
   private feedbackCategory: FeedbackCategory = 'bug';
   private feedbackContent = '';
   private feedbackScreenshotFileId = '';
-  private feedbackScreenshotPreview = '';
   private feedbackScreenshotBusy = false;
   private feedbackStatus = '';
   private feedbackStatusKind: 'idle' | 'submitting' | 'success' | 'error' = 'idle';
@@ -352,7 +312,6 @@ export class AppShellView extends Component {
 
   private recordsLoading = false;
   private recordsLoaded = false;
-  private recordsNotice = '';
   private recordsScrollIndex = 0;
   private recordsTouchStartY = 0;
 
@@ -375,7 +334,6 @@ export class AppShellView extends Component {
   private inviteReturnToRoom = false;
   /** 搭档档案里建房后等待对方加入；加入成功后自动跳房间 */
   private waitingInviteCode: string | null = null;
-  private waitingInviteName = '';
   private waitingInviteUntil = 0;
 
   /** 当前房间的本地保存进度（FR-15） */
@@ -387,7 +345,6 @@ export class AppShellView extends Component {
   private pendingResume: DuoSessionSnapshot | null = null;
   /** 云端存档是否可用（room.sync / room.state 的 hasSave / saveComplete） */
   private cloudSaveAvailable = false;
-  private cloudSaveComplete = false;
   private cloudSaveLoadCode: string | null = null;
   /** 最近一次 save.write 的 Promise：房主退出房间前要等它落库 */
   private cloudSaveWrite: Promise<void> = Promise.resolve();
@@ -454,7 +411,6 @@ export class AppShellView extends Component {
     }
     if (this.waitingInviteCode && Date.now() >= this.waitingInviteUntil) {
       this.waitingInviteCode = null;
-      this.waitingInviteName = '';
       this.noticeText = '邀请等待超时，可重新邀请。';
       this.render();
     }
@@ -506,7 +462,6 @@ export class AppShellView extends Component {
       // 搭档档案里等的人进来了：直接跳房间。
       if (this.waitingInviteCode === code && this.state.room && this.state.room.playerCount >= 2) {
         this.waitingInviteCode = null;
-        this.waitingInviteName = '';
         this.noticeText = '对方已加入，进入房间。';
         this.setState(navigateTo(this.state, 'room'));
         return;
@@ -724,6 +679,7 @@ export class AppShellView extends Component {
     this.cardPanel(642, cardY, 560, cardH, new Color(255, 252, 246, 255));
     this.text('联机房间', 676, 466, 25, C.ink, 220, 'LEFT', true);
     this.text(room ? room.inviteCode : '------', 676, 428, 20, room ? C.blueDeep : C.muted, 140, 'LEFT', true);
+    if (room) this.button('复制房间码', 890, 428, 132, 34, () => this.copyRoomCode(room.inviteCode), C.white, C.blueDeep);
 
     const players = room?.players || [];
     const host = players.filter((player) => player.viewId === 'A')[0];
@@ -896,9 +852,8 @@ export class AppShellView extends Component {
       return;
     }
     // room.sync / room.state 会多带 hasSave / saveComplete（API-W8-FINAL §3.3）
-    const withSave = snapshot as RoomSnapshot & { hasSave?: boolean; saveComplete?: boolean };
+    const withSave = snapshot as RoomSnapshot & { hasSave?: boolean };
     this.cloudSaveAvailable = withSave.hasSave === true;
-    this.cloudSaveComplete = withSave.saveComplete === true;
     const room = roomSnapshotToState(snapshot, this.state.profile?.nickname || '我');
     this.prefetchAvatars(room.players.map((player) => player.avatarUrl));
     if (room.startedAt > 0 && room.startedAt !== this.handledRoomStartedAt) {
@@ -932,10 +887,8 @@ export class AppShellView extends Component {
     this.syncIntervalSec = 1.2;
     this.syncIdleRounds = 0;
     this.cloudSaveAvailable = false;
-    this.cloudSaveComplete = false;
     this.cloudSaveLoadCode = null;
     this.waitingInviteCode = null;
-    this.waitingInviteName = '';
     this.waitingInviteUntil = 0;
     this.noticeText = '';
     this.resetRoomStartSchedule();
@@ -1120,7 +1073,7 @@ export class AppShellView extends Component {
     if (this.state.page === 'map') this.onMapTouchMove(event);
     if (this.gesturePage === 'ranking' && this.state.page === 'ranking') {
       const y = this.pageTouchPoint(event).y;
-      const dy = this.rankingTouchStartY - y;
+      const dy = y - this.rankingTouchStartY;
       if (Math.abs(dy) >= 6) {
         const maxScroll = Math.max(0, this.rankingEntries.length - 5);
         const target = Math.max(0, Math.min(maxScroll, this.rankingScrollStartRow + Math.round(dy / 46)));
@@ -1343,132 +1296,6 @@ export class AppShellView extends Component {
     return fallback;
   }
 
-  private drawMapRegions(x: number, y: number, w: number, h: number): void {
-    getMapRegions(this.state).forEach((region) => {
-      const rect = this.relativeRect(
-        { x, y, width: w, height: h },
-        region.anchor,
-        region.widthCells,
-        region.heightCells,
-        region.offsetX,
-        region.offsetY,
-      );
-      const regionX = rect.x;
-      const regionY = rect.y;
-      const regionW = rect.width;
-      const regionH = rect.height;
-      if (region.state === 'locked') {
-        this.drawFogRegion(regionX, regionY, regionW, regionH, region.order);
-      } else {
-        const border = region.state === 'completed'
-          ? new Color(217, 154, 79, 155)
-          : new Color(242, 147, 120, 150);
-        this.outlineRect(this.root!, regionW, regionH, regionX, regionY, border, 2);
-        this.regionTag(region.title, regionX, regionY + regionH - 20, regionW);
-        this.mapInteractionPoint(region, regionX, regionY, regionW, regionH);
-      }
-    });
-  }
-
-  private drawLevelRoute(nodes: MapNodeView[], x: number, y: number, w: number, h: number): void {
-    const frame: MapFrame = { x, y, width: w, height: h };
-    const points = nodes.map((node) => this.nodePosition(node, x, y, w, h));
-    for (let i = 1; i < points.length; i += 1) {
-      const a = points[i - 1];
-      const b = points[i];
-      const color = nodes[i].state === 'locked'
-        ? new Color(92, 99, 102, 112)
-        : C.coral;
-      const path = this.levelRoutePath(i - 1, a, b, frame);
-      for (let j = 1; j < path.length; j += 1) {
-        // Keep every dashed segment inside the painted campus frame. This is
-        // intentionally stricter than clamping the level nodes themselves:
-        // route waypoints must never leak into the outer page background.
-        const start = this.clampPointToFrame(path[j - 1], frame, 24);
-        const end = this.clampPointToFrame(path[j], frame, 24);
-        if (Math.abs(start.x - end.x) > 1 || Math.abs(start.y - end.y) > 1) {
-          this.dashedLine(start.x, start.y, end.x, end.y, color);
-        }
-      }
-    }
-  }
-
-  private levelRoutePath(index: number, start: Point, end: Point, frame: MapFrame): Point[] {
-    const campus = this.rotatedCampusPoints(frame);
-    const center = campus.library;
-    const southRoad = campus.southGate;
-    const northRoad = campus.northGate;
-    const westRoad = campus.westGate;
-    const eastRoad = campus.eastGate;
-
-    switch (index) {
-      case 0:
-        return [start, { x: start.x, y: end.y }, end];
-      case 1:
-        return [start, southRoad, { x: eastRoad.x, y: southRoad.y }, { x: eastRoad.x, y: end.y }, end];
-      case 2:
-        return [start, { x: eastRoad.x, y: start.y }, { x: eastRoad.x, y: center.y }, { x: center.x, y: center.y }, end];
-      case 3:
-        return [start, { x: center.x, y: northRoad.y - frame.height * 0.28 }, { x: eastRoad.x, y: northRoad.y - frame.height * 0.28 }, end];
-      case 4:
-        return [start, { x: eastRoad.x, y: start.y }, { x: westRoad.x, y: start.y }, { x: westRoad.x, y: end.y }, end];
-      case 5:
-        return [start, { x: westRoad.x, y: start.y }, { x: westRoad.x, y: end.y }, end];
-      case 6:
-        return [start, { x: westRoad.x, y: start.y }, { x: eastRoad.x, y: start.y }, { x: eastRoad.x, y: end.y }, end];
-      case 7:
-        return [start, { x: eastRoad.x, y: southRoad.y }, { x: westRoad.x, y: southRoad.y }, { x: westRoad.x, y: end.y }, end];
-      default:
-        return [start, { x: start.x, y: end.y }, end];
-    }
-  }
-
-  private drawFogRegion(x: number, y: number, width: number, height: number, seed: number): void {
-    // A soft fog bank keeps the map readable while making locked areas feel undiscovered.
-    this.rect(this.root!, width, height, x, y, new Color(92, 101, 105, 12));
-
-    const patterns = [
-      [
-        [0.16, 0.68, 0.27, 0.28], [0.39, 0.78, 0.31, 0.24], [0.66, 0.68, 0.32, 0.3],
-        [0.86, 0.48, 0.25, 0.26], [0.58, 0.38, 0.35, 0.24], [0.27, 0.32, 0.3, 0.25],
-      ],
-      [
-        [0.12, 0.42, 0.28, 0.25], [0.32, 0.66, 0.34, 0.3], [0.62, 0.76, 0.33, 0.25],
-        [0.84, 0.58, 0.3, 0.3], [0.7, 0.28, 0.34, 0.22], [0.27, 0.22, 0.3, 0.24],
-      ],
-      [
-        [0.2, 0.78, 0.34, 0.25], [0.48, 0.58, 0.34, 0.3], [0.78, 0.76, 0.3, 0.28],
-        [0.82, 0.38, 0.34, 0.25], [0.52, 0.22, 0.3, 0.22], [0.18, 0.3, 0.25, 0.2],
-      ],
-    ];
-    const pattern = patterns[(seed - 1) % patterns.length];
-
-    pattern.forEach((item, index) => {
-      const cx = x + width * item[0];
-      const cy = y + height * item[1];
-      const rx = width * item[2] / 2;
-      const ry = height * item[3] / 2;
-      this.ellipse(cx + 3, cy - 2, rx, ry, new Color(116, 123, 125, 24), new Color(0, 0, 0, 0));
-      this.ellipse(cx, cy, rx, ry, new Color(224, 227, 224, index % 2 === 0 ? 62 : 50), new Color(0, 0, 0, 0));
-    });
-
-    const wisps = [
-      [0.18, 0.58, 0.38, 0.08],
-      [0.51, 0.48, 0.45, 0.09],
-      [0.78, 0.32, 0.31, 0.07],
-    ];
-    wisps.forEach((wisp, index) => {
-      this.ellipse(
-        x + width * wisp[0],
-        y + height * wisp[1],
-        width * wisp[2] / 2,
-        height * wisp[3] / 2,
-        new Color(242, 243, 239, index === 1 ? 34 : 26),
-        new Color(0, 0, 0, 0),
-      );
-    });
-  }
-
   private placeRelativeTo(frame: MapFrame, anchor: MapAnchor, offsetX = 0, offsetY = 0): Point {
     const cellWidth = frame.width / 3;
     const cellHeight = frame.height / 3;
@@ -1485,25 +1312,6 @@ export class AppShellView extends Component {
     return {
       x: frame.x + cellWidth * (columns[anchor] + 0.5) + offsetX,
       y: frame.y + cellHeight * (rows[anchor] + 0.5) + offsetY,
-    };
-  }
-
-  private relativeRect(
-    frame: MapFrame,
-    anchor: MapAnchor,
-    widthCells: number,
-    heightCells: number,
-    offsetX = 0,
-    offsetY = 0,
-  ): Rect {
-    const center = this.placeRelativeTo(frame, anchor, offsetX, offsetY);
-    const cellWidth = frame.width / 3;
-    const cellHeight = frame.height / 3;
-    return {
-      x: center.x - cellWidth * widthCells / 2,
-      y: center.y - cellHeight * heightCells / 2,
-      width: cellWidth * widthCells,
-      height: cellHeight * heightCells,
     };
   }
 
@@ -1557,54 +1365,11 @@ export class AppShellView extends Component {
     return points[levelId] || null;
   }
 
-  private rotatedCampusPoints(frame: MapFrame): RotatedCampusPoints {
-    const { x, y, width, height } = frame;
-    // 图三红圈是“关卡点位”，图二黑线是“区域边界”，两者故意分开维护。
-    // topY 使用底图图片坐标（从上往下），再转换为 Cocos 的 y 坐标。
-    const imagePoint = (nx: number, topY: number): Point => ({
-      x: x + width * nx,
-      y: y + height * (1 - topY),
-    });
-    return {
-      // 图三：1 在西北运动场。
-      sports: imagePoint(0.145, 0.305),
-      // 图三：2 是南门向北的林荫路点。
-      siyuan: imagePoint(0.385, 0.655),
-      // 图三：3 位于中心偏西的思源楼/主教学建筑点。
-      library: imagePoint(0.435, 0.535),
-      fourthTeaching: imagePoint(0.315, 0.49),
-      // 图三：4 位于图书馆东北侧的明湖及餐厅一带。
-      lake: imagePoint(0.625, 0.425),
-      // 图三：5 位于南门北侧的中央小树林。
-      forest: imagePoint(0.475, 0.785),
-      // 图三：6 是南门入口。
-      southGate: imagePoint(0.465, 0.915),
-      // 图三：7 在校园东侧中部建筑群。
-      eastBuilding: imagePoint(0.825, 0.535),
-      // 图三：8 在西南侧学生活动服务中心。
-      serviceCenter: imagePoint(0.175, 0.635),
-      // 图三：9 在东南侧建筑群。
-      yifu: imagePoint(0.735, 0.755),
-      // 图三：10 在北侧中央的第八教学楼。
-      eighthTeaching: imagePoint(0.535, 0.235),
-      northTeaching: imagePoint(0.535, 0.235),
-      eastGate: imagePoint(0.955, 0.535),
-      westGate: imagePoint(0.055, 0.535),
-      northGate: imagePoint(0.31, 0.06),
-    };
-  }
-
   private clampPointToFrame(point: Point, frame: MapFrame, padding: number): Point {
     return {
       x: Math.max(frame.x + padding, Math.min(frame.x + frame.width - padding, point.x)),
       y: Math.max(frame.y + padding, Math.min(frame.y + frame.height - padding, point.y)),
     };
-  }
-
-  private regionTag(title: string, x: number, y: number, width: number): void {
-    const tagWidth = Math.min(width - 12, Math.max(92, title.length * 14 + 20));
-    this.roundRect(this.root!, tagWidth, 22, x + (width - tagWidth) / 2, y, new Color(255, 250, 240, 190), new Color(255, 255, 255, 0), 5);
-    this.text(title, x + width / 2, y + 11, 12, C.ink, tagWidth - 8, 'CENTER', true);
   }
 
   private restoreMapEggs(state: AppState): AppState {
@@ -1653,12 +1418,6 @@ export class AppShellView extends Component {
     }
   }
 
-  private mapEggKind(interactionId: string): 'tap' | 'drag' {
-    let hash = 0;
-    for (let i = 0; i < interactionId.length; i += 1) hash = (hash + interactionId.charCodeAt(i)) % 7;
-    return hash % 2 === 0 ? 'tap' : 'drag';
-  }
-
   private collectMapEgg(interactionId: string): void {
     const entry = this.state.collection.filter((item) => item.id === interactionId)[0];
     this.state = completeMapAchievement(this.state, interactionId);
@@ -1676,21 +1435,6 @@ export class AppShellView extends Component {
       }).catch((error) => console.warn('[AppShellView] 地图彩蛋同步失败', error));
     }
     this.noticeText = '发现地图彩蛋：' + (entry ? entry.title : interactionId);
-    this.render();
-  }
-
-  private tapMapEgg(interactionId: string): void {
-    const now = Date.now();
-    if (now - (this.mapEggTapAt[interactionId] || 0) > 1500) this.mapEggTaps[interactionId] = 0;
-    this.mapEggTapAt[interactionId] = now;
-    const taps = (this.mapEggTaps[interactionId] || 0) + 1;
-    if (taps >= MAP_EGG_TAP_TARGET) {
-      this.mapEggStage[interactionId] = 1;
-      this.openMapEggPuzzle(interactionId);
-      return;
-    }
-    this.mapEggTaps[interactionId] = taps;
-    this.noticeText = '再点 ' + (MAP_EGG_TAP_TARGET - taps) + ' 次试试';
     this.render();
   }
 
@@ -1974,512 +1718,6 @@ export class AppShellView extends Component {
     }, this);
   }
 
-  private mapInteractionPoint(
-    region: { interactionId: string; state: string; achievementFound: boolean },
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-  ): void {
-    // 放在区域左下角，避开关卡编号圆标（圆标在区域中心，窄区域也不会被盖住）
-    const pointX = x + Math.min(18, w * 0.4);
-    const pointY = y + Math.min(18, h * 0.4);
-    if (region.achievementFound) {
-      this.circle(pointX, pointY, 10, C.coral, C.ink);
-      this.circle(pointX + 7, pointY - 8, 4, C.green, C.ink);
-      this.text('★', pointX + 16, pointY + 1, 15, C.yellow, 22, 'CENTER', true);
-      return;
-    }
-    if ((this.mapEggStage[region.interactionId] || 0) >= 1) {
-      this.circle(pointX, pointY, 12, new Color(255, 244, 196, 240), C.coral);
-      this.circle(pointX, pointY, 5, C.coral);
-      const lock = this.mapEggLockSeconds(region.interactionId);
-      this.text(lock > 0 ? '锁 ' + lock + 's' : '异象', pointX, pointY - 26, 10, C.coral, 70, 'CENTER', true);
-      this.button('', pointX, pointY, 44, 44, () => this.openMapEggPuzzle(region.interactionId), new Color(0, 0, 0, 0), C.white, false);
-      return;
-    }
-    if (this.mapEggKind(region.interactionId) === 'tap') {
-      const taps = this.mapEggTaps[region.interactionId] || 0;
-      this.circle(pointX, pointY, 10, new Color(255, 250, 240, 235), C.coral);
-      this.circle(pointX, pointY, 3, C.coral);
-      for (let i = 0; i < MAP_EGG_TAP_TARGET; i += 1) {
-        this.circle(pointX - 14 + i * 8, pointY - 18, 2.5, i < taps ? C.coral : new Color(180, 180, 180, 200));
-      }
-      this.text(taps > 0 ? '再点 ' + (MAP_EGG_TAP_TARGET - taps) : '点击', pointX, pointY - 34, 10, C.coral, 80, 'CENTER', true);
-      this.button('', pointX, pointY, 42, 42, () => this.tapMapEgg(region.interactionId), new Color(0, 0, 0, 0), C.white, false);
-      return;
-    }
-    // 拖动障碍物：拖开 36px 才算发现
-    const offset = this.mapEggOffsets[region.interactionId] || { x: 0, y: 0 };
-    const node = this.roundRect(
-      this.root!,
-      34,
-      26,
-      pointX - 17 + offset.x,
-      pointY - 13 + offset.y,
-      new Color(150, 145, 135, 235),
-      C.ink,
-      5,
-    );
-    let start: Point | null = null;
-    let base = { x: offset.x, y: offset.y };
-    node.on(Node.EventType.TOUCH_START, (event: EventTouch) => {
-      event.propagationStopped = true;
-      const p = event.getUILocation();
-      start = { x: p.x, y: p.y };
-      base = { x: offset.x, y: offset.y };
-    }, this);
-    node.on(Node.EventType.TOUCH_MOVE, (event: EventTouch) => {
-      event.propagationStopped = true;
-      if (!start) return;
-      const p = event.getUILocation();
-      const next = { x: base.x + p.x - start.x, y: base.y + p.y - start.y };
-      this.mapEggOffsets[region.interactionId] = next;
-      node.setPosition(pointX - 17 + next.x, pointY - 13 + next.y, 0);
-    }, this);
-    node.on(Node.EventType.TOUCH_END, (event: EventTouch) => {
-      event.propagationStopped = true;
-      if (!start) return;
-      const p = event.getUILocation();
-      const moved = Math.hypot(p.x - start.x, p.y - start.y);
-      start = null;
-      if (moved >= 36) {
-        this.mapEggStage[region.interactionId] = 1;
-        this.openMapEggPuzzle(region.interactionId);
-      } else {
-        this.mapEggOffsets[region.interactionId] = { x: 0, y: 0 };
-        this.render();
-      }
-    }, this);
-    node.on(Node.EventType.TOUCH_CANCEL, () => {
-      start = null;
-      this.mapEggOffsets[region.interactionId] = { x: 0, y: 0 };
-      this.render();
-    }, this);
-    this.text('拖动障碍', pointX, pointY - 30, 10, C.coral, 80, 'CENTER', true);
-  }
-
-  private relativeCampusBase(x: number, y: number, w: number, h: number): void {
-    this.placedBuildingRects = [];
-    this.placedLabelRects = [];
-    const frame: MapFrame = { x, y, width: w, height: h };
-    const cellWidth = w / 3;
-    const cellHeight = h / 3;
-    const campus = this.rotatedCampusPoints(frame);
-    const { westGate, eastGate, southGate, northGate } = campus;
-    // Cocos UI coordinates grow upward. The requested geographic orientation
-    // is therefore represented by explicit gate points rather than by assuming
-    // that a larger y value means "south".
-    const southAxis = southGate;
-    const libraryPoint = campus.library;
-    const westTeachingPoint = campus.fourthTeaching;
-    const eastTeachingPoint = campus.siyuan;
-    const eighthTeachingPoint = campus.eighthTeaching;
-    const lakePoint = campus.lake;
-    const sportsPoint = campus.sports;
-    const servicePoint = campus.serviceCenter;
-    const yifuPoint = campus.yifu;
-
-    // 校园边界：保持原来的浅绿手绘纸张风格，但明确上北下南、左西右东。
-    this.polygon([
-      [x + cellWidth * 0.12, y + cellHeight * 0.18],
-      [x + cellWidth * 0.32, y + cellHeight * 0.05],
-      [x + cellWidth * 2.7, y + cellHeight * 0.05],
-      [x + cellWidth * 2.9, y + cellHeight * 0.18],
-      [x + cellWidth * 2.9, y + cellHeight * 2.78],
-      [x + cellWidth * 2.68, y + cellHeight * 2.94],
-      [x + cellWidth * 0.3, y + cellHeight * 2.94],
-      [x + cellWidth * 0.12, y + cellHeight * 2.78],
-    ], new Color(185, 214, 157, 255), new Color(76, 102, 79, 255), 4);
-
-    // 外环路：把南门、北门、西门、东门串成一圈。
-    this.smallRoad(x + cellWidth * 0.28, y + cellHeight * 0.15, x + cellWidth * 2.72, y + cellHeight * 0.15);
-    this.smallRoad(x + cellWidth * 0.28, y + cellHeight * 2.85, x + cellWidth * 2.72, y + cellHeight * 2.85);
-    this.smallRoad(x + cellWidth * 0.16, y + cellHeight * 0.28, x + cellWidth * 0.16, y + cellHeight * 2.72);
-    this.smallRoad(x + cellWidth * 2.84, y + cellHeight * 0.28, x + cellWidth * 2.84, y + cellHeight * 2.72);
-
-    // 两条主干道：南北直通，东西横穿图书馆南侧。
-    this.mapRoad(southGate.x, southGate.y, northGate.x, northGate.y, 25);
-    this.mapRoad(westGate.x, westGate.y, eastGate.x, eastGate.y, 25);
-    // Secondary paths remain part of the campus fabric and are intentionally
-    // narrower and slightly darker than the two main roads.
-    this.smallRoad(x + cellWidth * 0.18, y + cellHeight * 0.34, x + cellWidth * 0.82, y + cellHeight * 0.34);
-    this.smallRoad(x + cellWidth * 0.28, y + cellHeight * 0.62, x + cellWidth * 0.5, y + cellHeight * 0.62);
-    this.smallRoad(x + cellWidth * 1.42, y + cellHeight * 0.46, x + cellWidth * 2.62, y + cellHeight * 0.46);
-    this.smallRoad(x + cellWidth * 1.9, y + cellHeight * 0.22, x + cellWidth * 1.9, y + cellHeight * 1.72);
-    this.smallRoad(x + cellWidth * 2.22, y + cellHeight * 1.22, x + cellWidth * 2.78, y + cellHeight * 1.22);
-
-    // 西北：西操场。西侧看台用浅色短条强调。
-    const sportsWidth = cellWidth * 0.72;
-    const sportsHeight = cellHeight * 0.46;
-    this.sportsField(
-      sportsPoint.x - sportsWidth / 2,
-      sportsPoint.y - sportsHeight / 2,
-      sportsWidth,
-      sportsHeight,
-    );
-    for (let i = 0; i < 4; i += 1) {
-      this.rect(this.root!, cellWidth * 0.05, cellHeight * 0.06, x + cellWidth * 0.38, y + cellHeight * (2.18 + i * 0.1), new Color(210, 213, 206, 255), C.ink);
-    }
-
-    // 中心：图书馆和南侧喷泉广场。
-    this.landmarkBuilding(frame, libraryPoint, 0.58, 0.34, new Color(199, 210, 216, 255), '图书馆');
-    const fountain = { x: libraryPoint.x, y: libraryPoint.y - cellHeight * 0.38 };
-    this.circle(fountain.x, fountain.y, cellHeight * 0.12, new Color(239, 231, 211, 230), new Color(128, 119, 101, 122));
-    this.circle(fountain.x, fountain.y, cellHeight * 0.045, new Color(143, 208, 213, 255), new Color(95, 141, 145, 255));
-
-    // 南部：思源楼在主干道东侧，四教在主干道西侧。
-    this.landmarkBuilding(frame, eastTeachingPoint, 0.42, 0.28, new Color(210, 213, 206, 255), '思源楼');
-    this.steps(eastTeachingPoint.x - cellWidth * 0.22, eastTeachingPoint.y - cellHeight * 0.18, cellWidth * 0.2);
-    this.landmarkBuilding(frame, westTeachingPoint, 0.5, 0.3, new Color(217, 130, 117, 255), '四教');
-
-    // 东北：明湖与湖畔餐厅。
-    this.lake(lakePoint.x, lakePoint.y, cellWidth * 0.48, cellHeight * 0.46);
-    const restaurantPoint = { x: lakePoint.x + 10, y: lakePoint.y - 58 };
-    this.landmarkBuilding(frame, restaurantPoint, 0.3, 0.22, C.yellow, '明湖餐厅');
-    this.umbrella(restaurantPoint.x + cellWidth * 0.17, restaurantPoint.y + cellHeight * 0.05);
-
-    // 东侧：第八教学楼紧挨东西主干道，门前放小火车模型。
-    this.landmarkBuilding(frame, eighthTeachingPoint, 0.42, 0.2, new Color(210, 213, 206, 255), '八教');
-    const train = eighthTeachingPoint;
-    this.train(train.x - cellWidth * 0.12, train.y, cellWidth * 0.24);
-
-    // 西南：学生活动服务中心和社团帐篷。
-    this.landmarkBuilding(frame, servicePoint, 0.5, 0.32, C.yellow, '学生活动中心');
-    this.triangle(x + cellWidth * 0.48, y + cellHeight * 0.76, x + cellWidth * 0.53, y + cellHeight * 0.92, x + cellWidth * 0.58, y + cellHeight * 0.76, C.coral);
-    this.triangle(x + cellWidth * 0.61, y + cellHeight * 0.76, x + cellWidth * 0.66, y + cellHeight * 0.92, x + cellWidth * 0.71, y + cellHeight * 0.76, C.blue);
-
-    // 东南：逸夫楼和迎新主展区舞台。
-    this.landmarkBuilding(frame, yifuPoint, 0.46, 0.28, new Color(181, 90, 75, 255), '逸夫楼');
-    this.rect(this.root!, cellWidth * 0.34, cellHeight * 0.1, x + cellWidth * 2.2, y + cellHeight * 0.82, C.coral, C.ink);
-    this.triangle(x + cellWidth * 2.13, y + cellHeight * 0.92, x + cellWidth * 2.37, y + cellHeight * 1.05, x + cellWidth * 2.61, y + cellHeight * 0.92, C.yellow);
-
-    // Official main-campus labels: small named blocks fill in the surrounding
-    // campus fabric without replacing the larger landmark drawings above.
-    this.drawNamedCampusBuildings(frame);
-
-    // 南门在最下方中央，拱门和小树林是第一关的核心识别物。
-    this.southGateArch(southGate.x - cellWidth * 0.27, y + cellHeight * 0.02, cellWidth * 0.54, cellHeight * 0.34);
-    const groveX = southGate.x - 118;
-    this.southGateGrove(groveX, southGate.y + 16, 150, 88);
-    this.drawCampusGates(frame);
-
-    this.mapLabel('西操场', sportsPoint.x, sportsPoint.y + sportsHeight * 0.58);
-    this.mapLabel('明湖', lakePoint.x, lakePoint.y + 58);
-    this.mapLabel('南门小树林', groveX + 75, southGate.y + 112);
-  }
-
-  private landmarkBuilding(
-    frame: MapFrame,
-    center: Point,
-    widthCells: number,
-    heightCells: number,
-    fill: Color,
-    label: string,
-  ): void {
-    const cellWidth = frame.width / 3;
-    const cellHeight = frame.height / 3;
-    const requestedRect = this.fitRectInsideFrame({
-      x: center.x - cellWidth * widthCells / 2,
-      y: center.y - cellHeight * heightCells / 2,
-      width: cellWidth * widthCells,
-      height: cellHeight * heightCells,
-    }, frame, 5);
-    // Core landmarks are the reference geometry. Never move them to satisfy
-    // a background-building collision; the background layer must yield.
-    const rect = requestedRect;
-    this.placedBuildingRects.push(rect);
-    this.rect(this.root!, rect.width, rect.height, rect.x, rect.y, fill, C.ink);
-    this.rect(this.root!, rect.width * 0.82, rect.height * 0.16, rect.x + rect.width * 0.09, rect.y + rect.height * 0.2, new Color(255, 250, 240, 105));
-    const windowCount = Math.max(2, Math.floor(rect.width / 18));
-    for (let i = 0; i < windowCount; i += 1) {
-      this.rect(
-        this.root!,
-        Math.max(4, rect.width * 0.07),
-        Math.max(3, rect.height * 0.12),
-        rect.x + rect.width * (0.12 + i * 0.76 / Math.max(1, windowCount - 1)),
-        rect.y + rect.height * 0.46,
-        new Color(143, 208, 213, 190),
-        new Color(95, 141, 145, 130),
-      );
-    }
-    this.rect(this.root!, rect.width * 0.12, rect.height * 0.22, rect.x + rect.width * 0.44, rect.y, C.paper, C.ink);
-    this.drawBuildingLabel(frame, label, rect);
-  }
-
-  private drawNamedCampusBuildings(frame: MapFrame): void {
-    const mutedRoof = new Color(255, 250, 240, 120);
-    const redRoof = new Color(181, 90, 75, 210);
-    const blueRoof = new Color(143, 174, 191, 220);
-    const specs: CampusBuildingSpec[] = [
-      // 只保留官方主校区中能帮助识别方位的教学楼、办公楼和实验设施。
-      // 核心地标已经先绘制并固定，背景建筑不允许覆盖核心区域。
-      { anchor: 'northWest', label: '第五教学楼', width: 0.42, height: 0.16, offsetX: -0.42, offsetY: -0.1, fill: new Color(217, 130, 117, 255), roof: redRoof },
-      { anchor: 'northWest', label: '第七教学楼', width: 0.38, height: 0.15, offsetX: 0.38, offsetY: -0.1, fill: new Color(217, 130, 117, 255), roof: redRoof },
-      { anchor: 'north', label: '第一教学楼', width: 0.42, height: 0.16, offsetX: -0.35, offsetY: 0.06, fill: new Color(217, 130, 117, 255), roof: redRoof },
-      { anchor: 'north', label: '第九教学楼', width: 0.36, height: 0.14, offsetX: 0.54, offsetY: 0.34, fill: new Color(217, 130, 117, 255), roof: redRoof },
-      { anchor: 'northEast', label: '运输设备教学馆', width: 0.38, height: 0.14, offsetX: 0.34, offsetY: -0.05, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'northEast', label: '机械工程楼', width: 0.4, height: 0.15, offsetX: -0.44, offsetY: -0.42, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'northEast', label: '工程训练楼', width: 0.34, height: 0.14, offsetX: 0.86, offsetY: -0.18, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'northEast', label: '6号办公楼', width: 0.3, height: 0.13, offsetX: 0.72, offsetY: -0.62, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'northEast', label: '12号办公楼', width: 0.3, height: 0.13, offsetX: 0.9, offsetY: -0.42, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'west', label: '思源西楼', width: 0.36, height: 0.15, offsetX: -0.05, offsetY: 0.02, fill: new Color(199, 210, 216, 255), roof: blueRoof },
-      { anchor: 'west', label: '信息中心', width: 0.34, height: 0.14, offsetX: -0.52, offsetY: -0.55, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'west', label: '修缮服务中心', width: 0.38, height: 0.14, offsetX: 0.42, offsetY: -0.88, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'southWest', label: '建筑与艺术楼', width: 0.38, height: 0.15, offsetX: 0.08, offsetY: 0.16, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'southWest', label: '天佑会堂', width: 0.36, height: 0.15, offsetX: -0.5, offsetY: -0.48, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'southWest', label: '后勤集团', width: 0.34, height: 0.13, offsetX: -0.68, offsetY: -0.76, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'east', label: '科学会堂', width: 0.34, height: 0.15, offsetX: 0.64, offsetY: -0.22, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'east', label: '电气工程楼', width: 0.36, height: 0.15, offsetX: 0.46, offsetY: 0.66, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'east', label: '工程结构实验室', width: 0.4, height: 0.14, offsetX: 0.9, offsetY: 0.42, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'east', label: '热力站', width: 0.24, height: 0.12, offsetX: 0.96, offsetY: -0.36, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'east', label: '向阳办公区', width: 0.34, height: 0.14, offsetX: 0.92, offsetY: -0.78, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'northWest', label: '光波楼', width: 0.3, height: 0.13, offsetX: -0.82, offsetY: -0.58, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-      { anchor: 'northWest', label: '隧道中心', width: 0.3, height: 0.13, offsetX: -0.42, offsetY: -0.76, fill: new Color(210, 213, 206, 255), roof: mutedRoof },
-    ];
-
-    specs.forEach((spec) => this.detailedBuilding(frame, spec));
-
-    // Named open-air facilities from the official campus map.
-    this.basketballCourt(frame, '图书馆东侧篮球场', 'northEast', -0.42, -0.92);
-    this.basketballCourt(frame, '天佑南侧篮球场', 'southWest', 0.42, -0.82);
-    this.basketballCourt(frame, '东运动场', 'northEast', 0.72, 0.62);
-    this.basketballCourt(frame, '西运动场看台', 'northWest', -0.18, 0.05);
-  }
-
-  private basketballCourt(frame: MapFrame, label: string, anchor: MapAnchor, offsetX: number, offsetY: number): void {
-    const cellWidth = frame.width / 3;
-    const cellHeight = frame.height / 3;
-    const rect = this.fitRectInsideFrame(
-      this.relativeRect(frame, anchor, 0.28, 0.18, offsetX * cellWidth, offsetY * cellHeight),
-      frame,
-      4,
-    );
-    this.rect(this.root!, rect.width, rect.height, rect.x, rect.y, new Color(143, 208, 213, 220), C.ink);
-    this.rect(this.root!, rect.width * 0.46, rect.height * 0.8, rect.x + rect.width * 0.27, rect.y + rect.height * 0.1, new Color(255, 250, 240, 120), C.ink);
-    this.mapLabelInFrame(frame, label, rect.x + rect.width / 2, rect.y + rect.height + 6);
-  }
-
-  private detailedBuilding(frame: MapFrame, spec: CampusBuildingSpec): void {
-    const cellWidth = frame.width / 3;
-    const cellHeight = frame.height / 3;
-    const safeFrame: MapFrame = {
-      x: frame.x + 48,
-      y: frame.y + 48,
-      width: frame.width - 96,
-      height: frame.height - 96,
-    };
-    const requestedRect = this.fitRectInsideFrame(this.relativeRect(
-      frame,
-      spec.anchor,
-      spec.width,
-      spec.height,
-      spec.offsetX * cellWidth,
-      spec.offsetY * cellHeight,
-    ), safeFrame, 5);
-    const rect = this.resolveBuildingRect(requestedRect, safeFrame);
-    if (!rect) return;
-    this.placedBuildingRects.push(rect);
-    const roof = spec.roof || new Color(255, 250, 240, 100);
-    this.rect(this.root!, rect.width, rect.height, rect.x, rect.y, new Color(41, 51, 68, 38));
-    this.rect(this.root!, rect.width, rect.height, rect.x, rect.y + 3, spec.fill, C.ink);
-    this.rect(this.root!, rect.width * 0.92, rect.height * 0.18, rect.x + rect.width * 0.04, rect.y + rect.height * 0.08, roof, new Color(76, 82, 83, 120));
-    const windowCount = Math.max(2, Math.floor(rect.width / 18));
-    for (let i = 0; i < windowCount; i += 1) {
-      this.rect(
-        this.root!,
-        Math.max(4, rect.width * 0.07),
-        Math.max(3, rect.height * 0.12),
-        rect.x + rect.width * (0.12 + i * 0.76 / Math.max(1, windowCount - 1)),
-        rect.y + rect.height * 0.46,
-        new Color(143, 208, 213, 190),
-        new Color(95, 141, 145, 130),
-      );
-    }
-    this.rect(this.root!, rect.width * 0.12, rect.height * 0.22, rect.x + rect.width * 0.44, rect.y, C.paper, C.ink);
-    this.drawBuildingLabel(frame, spec.label, rect);
-  }
-
-  private fitRectInsideFrame(rect: Rect, frame: MapFrame, padding: number): Rect {
-    const width = Math.min(rect.width, frame.width - padding * 2);
-    const height = Math.min(rect.height, frame.height - padding * 2);
-    return {
-      width,
-      height,
-      x: Math.max(frame.x + padding, Math.min(rect.x, frame.x + frame.width - padding - width)),
-      y: Math.max(frame.y + padding, Math.min(rect.y, frame.y + frame.height - padding - height)),
-    };
-  }
-
-  private mapLabelInFrame(frame: MapFrame, text: string, x: number, y: number): void {
-    const estimatedWidth = Math.max(78, Math.min(180, text.length * 13 + 24));
-    const clampedX = Math.max(frame.x + estimatedWidth / 2 + 4, Math.min(frame.x + frame.width - estimatedWidth / 2 - 4, x));
-    const clampedY = Math.max(frame.y + 14, Math.min(frame.y + frame.height - 14, y));
-    this.mapLabel(text, clampedX, clampedY);
-  }
-
-  private relativeBuilding(
-    frame: MapFrame,
-    anchor: MapAnchor,
-    widthCells: number,
-    heightCells: number,
-    fill: Color,
-    label: string,
-    offsetX = 0,
-    offsetY = 0,
-  ): void {
-    const requestedRect = this.fitRectInsideFrame(
-      this.relativeRect(frame, anchor, widthCells, heightCells, offsetX, offsetY),
-      frame,
-      5,
-    );
-    const rect = this.resolveBuildingRect(requestedRect, frame);
-    if (!rect) return;
-    this.placedBuildingRects.push(rect);
-    this.rect(this.root!, rect.width, rect.height, rect.x, rect.y, fill, C.ink);
-    this.rect(this.root!, rect.width * 0.82, rect.height * 0.16, rect.x + rect.width * 0.09, rect.y + rect.height * 0.2, new Color(255, 250, 240, 105));
-    this.drawBuildingLabel(frame, label, rect);
-  }
-
-  private resolveBuildingRect(requested: Rect, frame: MapFrame): Rect | null {
-    const gap = 35;
-    const candidates: Rect[] = [];
-    for (let step = 0; step <= 4; step += 1) {
-      const distance = step * (requested.width + gap);
-      candidates.push(
-        { ...requested, y: requested.y - distance },
-        { ...requested, y: requested.y + distance },
-        { ...requested, x: requested.x - distance },
-        { ...requested, x: requested.x + distance },
-        { ...requested, x: requested.x - distance, y: requested.y - distance },
-        { ...requested, x: requested.x + distance, y: requested.y + distance },
-      );
-    }
-    const valid = candidates
-      .map((candidate) => this.fitRectInsideFrame(candidate, frame, 5))
-      .find((candidate) => this.placedBuildingRects.every((placed) => !this.rectsOverlap(candidate, placed, gap)));
-    if (valid) return valid;
-
-    // A smaller fallback is allowed for low-priority buildings; if it still
-    // collides, omit that building instead of breaking the 35px spacing rule.
-    const compact = this.fitRectInsideFrame({
-      x: requested.x,
-      y: requested.y,
-      width: requested.width * 0.72,
-      height: requested.height * 0.72,
-    }, frame, 5);
-    return this.placedBuildingRects.every((placed) => !this.rectsOverlap(compact, placed, gap))
-      ? compact
-      : null;
-  }
-
-  private rectsOverlap(a: Rect, b: Rect, gap: number): boolean {
-    return !(
-      a.x + a.width + gap <= b.x
-      || b.x + b.width + gap <= a.x
-      || a.y + a.height + gap <= b.y
-      || b.y + b.height + gap <= a.y
-    );
-  }
-
-  private drawBuildingLabel(frame: MapFrame, text: string, building: Rect): void {
-    const labelWidth = Math.max(54, Math.min(150, text.length * 10 + 18));
-    const above = {
-      x: building.x + building.width / 2 - labelWidth / 2,
-      y: building.y + building.height + 8,
-      width: labelWidth,
-      height: 18,
-    };
-    const below = {
-      x: building.x + building.width / 2 - labelWidth / 2,
-      y: building.y - 26,
-      width: labelWidth,
-      height: 18,
-    };
-    const aboveFits = this.labelFits(above, frame) && this.placedLabelRects.every((label) => !this.rectsOverlap(above, label, 4));
-    const label = aboveFits ? above : below;
-    const safeLabel = this.fitRectInsideFrame(label, frame, 3);
-    this.placedLabelRects.push(safeLabel);
-    this.roundRect(this.root!, safeLabel.width, safeLabel.height, safeLabel.x, safeLabel.y, new Color(255, 250, 240, 198), new Color(255, 255, 255, 0), 4);
-    this.text(text, safeLabel.x + safeLabel.width / 2, safeLabel.y + safeLabel.height / 2, 10, C.ink, safeLabel.width - 6, 'CENTER', true);
-  }
-
-  private labelFits(label: Rect, frame: MapFrame): boolean {
-    return label.x >= frame.x && label.y >= frame.y
-      && label.x + label.width <= frame.x + frame.width
-      && label.y + label.height <= frame.y + frame.height;
-  }
-
-  private drawCampusGates(frame: MapFrame): void {
-    const gates = getCampusGates(this.state);
-    gates.forEach((gate) => {
-      const point = this.gatePosition(frame, gate.gateId);
-      const color = gate.unlocked ? C.coral : new Color(128, 135, 135, 102);
-      if (gate.gateId === 'south') {
-        this.circle(point.x, point.y, 15, color, new Color(C.ink.r, C.ink.g, C.ink.b, gate.unlocked ? 255 : 102));
-        return;
-      }
-      this.roundRect(this.root!, 56, 26, point.x - 28, point.y - 13, new Color(255, 250, 240, 210), color, 6);
-      this.text(gate.unlocked ? gate.title : '灰雾 · ' + gate.title, point.x, point.y, 12, gate.unlocked ? C.ink : C.locked, 50, 'CENTER', true);
-    });
-  }
-
-  private gatePosition(frame: MapFrame, gate: CampusGateView['gateId']): Point {
-    const campus = this.rotatedCampusPoints(frame);
-    if (gate === 'south') return campus.southGate;
-    if (gate === 'west') return campus.westGate;
-    if (gate === 'east') return campus.eastGate;
-    return campus.northGate;
-  }
-
-  private sportsField(x: number, y: number, width: number, height: number): void {
-    this.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, C.coral, C.ink);
-    this.ellipse(x + width / 2, y + height / 2, width * 0.38, height * 0.31, new Color(121, 185, 121, 255), C.paper);
-    this.rect(this.root!, width * 0.48, 3, x + width * 0.26, y + height / 2 - 2, C.paper);
-  }
-
-  private lake(x: number, y: number, width: number, height: number): void {
-    this.ellipse(x + width / 2, y + height / 2, width / 2, height / 2, C.paper, C.paper);
-    this.ellipse(x + width / 2, y + height / 2, width * 0.44, height * 0.4, new Color(143, 208, 213, 255), new Color(95, 141, 145, 255));
-    this.wave(x + width * 0.18, y + height * 0.56, x + width * 0.8, y + height * 0.56);
-    this.arcBridge(x + width * 0.73, y + height * 0.6, x + width * 0.94, y + height * 0.6);
-  }
-
-  private mapRoad(x1: number, y1: number, x2: number, y2: number, width: number): void {
-    this.road(x1, y1, x2, y2, width + 8, new Color(106, 119, 105, 180));
-    this.road(x1, y1, x2, y2, width, new Color(246, 241, 228, 245));
-    this.road(x1, y1, x2, y2, Math.max(2, width * 0.08), new Color(207, 198, 174, 210));
-  }
-
-  private smallRoad(x1: number, y1: number, x2: number, y2: number): void {
-    this.road(x1, y1, x2, y2, 18, new Color(166, 157, 139, 135));
-    this.road(x1, y1, x2, y2, 12, new Color(232, 224, 208, 245));
-    this.road(x1, y1, x2, y2, 2, new Color(196, 185, 163, 170));
-  }
-
-  private nodeInspector(x: number, y: number, w: number, h: number): void {
-    const selected = getSelectedMapNode(this.state) || getMapNodes(this.state).filter((node) => node.visible !== false)[0];
-    this.cardPanel(x, y, w, h);
-    this.text(selected.title, x + 26, y + h - 55, 28, C.ink, w - 52, 'LEFT', true);
-    this.text(selected.place, x + 26, y + h - 96, 19, C.muted, w - 52, 'LEFT');
-    this.text('章节：' + selected.chapter, x + 26, y + h - 140, 18, C.ink, w - 52, 'LEFT');
-    this.text('状态：' + this.stateText(selected), x + 26, y + h - 175, 18, this.stateColor(selected), w - 52, 'LEFT', true);
-    this.text('最好用时：' + formatTime(selected.bestTimeSec), x + 26, y + h - 210, 18, C.ink, w - 52, 'LEFT');
-    this.text(
-      selected.hiddenTotal > 0
-        ? '彩蛋收集：' + selected.hiddenFound + '/' + selected.hiddenTotal
-        : '彩蛋收集：本关暂未配置',
-      x + 26,
-      y + h - 245,
-      18,
-      C.ink,
-      w - 52,
-      'LEFT',
-    );
-    this.text(selected.state === 'locked' ? selected.unlockText : '点击进入即挂载 D 的关卡，通关后自动回到结算页。', x + 26, y + 132, 16, C.muted, w - 52, 'LEFT');
-    this.button(selected.state === 'locked' ? '未解锁' : '进入当前关卡', x + w / 2, y + 58, 210, 50, () => this.enterLevel(), selected.state === 'locked' ? C.locked : C.blueDeep, C.white);
-  }
-
   /**
    * 从地图进关卡。
    *
@@ -2686,14 +1924,13 @@ export class AppShellView extends Component {
   ): Promise<void> {
     if (!this.cloudApi) return;
     try {
-      const result = await this.cloudApi.call<{ savedAt?: number; complete?: boolean }>('save.write', {
+      await this.cloudApi.call('save.write', {
         code: room.inviteCode,
         levelId: session.levelId,
         progress: session.progress,
         elapsedSec: session.elapsedSec,
       });
       this.cloudSaveAvailable = true;
-      this.cloudSaveComplete = result?.complete === true;
       this.cloudSaveLoadCode = room.inviteCode;
     } catch (error) {
       // 云端存档失败不影响本机继续；下次退出会再写一次。
@@ -2794,21 +2031,6 @@ export class AppShellView extends Component {
     await this.discardDuoSession();
     this.pendingResume = null;
     await this.startRoomLevel(true);
-  }
-
-  private resumeDuoSession(): void {
-    const session = this.duoSession;
-    if (!session || !this.state.room) return;
-    const node = MAP_NODES.filter((item) => item.levelId === session.levelId)[0];
-    this.duoResumeDismissed = true;
-    this.pendingResume = session;
-    this.state = navigateTo({
-      ...this.state,
-      mode: 'duo',
-      selectedNodeId: node ? node.nodeId : this.state.selectedNodeId,
-    }, 'map');
-    this.render();
-    this.enterLevel();
   }
 
   private async discardDuoSession(): Promise<void> {
@@ -3377,11 +2599,9 @@ export class AppShellView extends Component {
     if (this.recordsLoaded || this.recordsLoading) return;
     if (!this.cloudApi) {
       this.recordsLoaded = true;
-      this.recordsNotice = '';
       return;
     }
     this.recordsLoading = true;
-    this.recordsNotice = '正在同步服务端记录...';
     if (this.state.page === 'records') this.render();
     try {
       const profile = await this.cloudApi.profile();
@@ -3390,10 +2610,8 @@ export class AppShellView extends Component {
         totalTimeMs: profile.totalTimeMs,
       });
       this.recordsLoaded = true;
-      this.recordsNotice = '';
     } catch (error) {
-      // 统计拉不到不是致命问题：页面继续显示本机记录，只提示一下。
-      this.recordsNotice = '服务端记录同步失败，以下为本机记录。';
+      // 统计拉不到时页面继续显示本机记录。
       console.warn('[AppShellView] 个人统计同步失败', error);
     } finally {
       this.recordsLoading = false;
@@ -3438,11 +2656,6 @@ export class AppShellView extends Component {
       ? '邀请已发出，等好友点开卡片加入。'
       : '房间码 ' + code + '，当前环境不能分享，请手动发给好友。';
     this.render();
-  }
-
-  private openPartnerInviteForRoom(): void {
-    this.inviteReturnToRoom = true;
-    this.openPartners();
   }
 
   private openPartners(): void {
@@ -3617,133 +2830,6 @@ export class AppShellView extends Component {
     }, C.blueDeep);
   }
 
-  private rankingTabBar(): void {
-    const tabs: Array<{ id: RankingTab; label: string }> = [
-      { id: 'solo', label: '单人榜' },
-      { id: 'duo', label: '双人榜' },
-    ];
-    // 分段控件底板，让单/双人切换看起来是一组，而不是两个散按钮。
-    this.roundRect(this.root!, 252, 42, 838, 571, new Color(255, 250, 240, 210), C.lineSoft, 12);
-    tabs.forEach((tab, index) => {
-      const x = 900 + index * 130;
-      const active = this.rankingTab === tab.id;
-      this.textButton(tab.label, x, 592, 116, 38, () => {
-        this.rankingTab = tab.id;
-        this.rankingScrollRow = 0;
-        this.rankingEntries = [];
-        this.rankingMine = null;
-        this.rankingTotal = 0;
-        this.rankingLoading = true;
-        void this.loadRanking(this.rankingLevelId, true);
-        this.render();
-      }, active ? C.blueDeep : C.muted, new Color(0, 0, 0, 0));
-      if (active) this.rect(this.root!, 92, 3, x - 42, 568, C.blueDeep);
-    });
-  }
-
-  private drawRankingLevels(): void {
-    RANKING_LEVEL_IDS.forEach((levelId, index) => {
-      const x = 96 + index * 104;
-      const node = MAP_NODES.filter((item) => item.levelId === levelId)[0];
-      const active = this.rankingLevelId === levelId;
-      this.button(
-        node ? node.title.replace('第 ', '').replace(' 关', '') : levelId,
-        x,
-        500,
-        84,
-        32,
-        () => {
-          this.rankingLevelId = levelId;
-          this.rankingScrollRow = 0;
-          this.rankingEntries = [];
-          this.rankingMine = null;
-          this.rankingTotal = 0;
-          this.rankingLoading = true;
-          void this.loadRanking(levelId, true);
-          this.render();
-        },
-        active ? C.blueDeep : C.white,
-        active ? C.white : C.ink,
-      );
-    });
-    const node = MAP_NODES.filter((item) => item.levelId === this.rankingLevelId)[0];
-    const modeLabel = this.rankingTab === 'duo' ? '双人' : '单人';
-    // 当前关卡做成一条上下文栏，而不是悬在关卡按钮下面的孤立小字。
-    this.roundRect(this.root!, 1084, 34, 96, 449, new Color(255, 252, 246, 215), C.lineSoft, 10);
-    this.text(
-      node ? node.title + ' · ' + node.place : this.rankingLevelId,
-      116,
-      466,
-      16,
-      C.ink,
-      720,
-      'LEFT',
-      true,
-    );
-    this.text(modeLabel + '榜 · 共 ' + this.rankingTotal + ' 人', 980, 466, 13, C.muted, 180, 'LEFT');
-
-    this.roundRect(this.root!, 1084, 30, 96, 409, new Color(255, 252, 246, 170), new Color(0, 0, 0, 0), 8);
-    this.text('名次', 116, 424, 16, C.muted, 80, 'LEFT', true);
-    this.text('玩家', 200, 424, 16, C.muted, 420, 'LEFT', true);
-    this.text('用时', 760, 424, 16, C.muted, 120, 'LEFT', true);
-    this.road(96, 396, 1180, 396, 1, new Color(226, 222, 212, 255));
-
-    if (this.rankingLoading && this.rankingEntries.length === 0) {
-      this.cardPanel(340, 190, 600, 160, new Color(250, 250, 247, 255));
-      this.text('正在加载榜单...', 640, 270, 20, C.muted, 520, 'CENTER');
-      return;
-    }
-    if (this.rankingEntries.length === 0) {
-      this.cardPanel(340, 190, 600, 160, new Color(250, 250, 247, 255));
-      this.text('这一关还没有排行数据', 640, 292, 22, C.ink, 520, 'CENTER', true);
-      this.text('通关后成绩会出现在这里。', 640, 254, 15, C.muted, 520, 'CENTER');
-      return;
-    }
-
-    // 和「关卡彩蛋」一样按行滚动：最多显示 6 行，上下拖动翻看
-    const visibleRows = 5;
-    const rowHeight = 52;
-    const maxScroll = Math.max(0, this.rankingEntries.length - visibleRows);
-    this.rankingScrollRow = Math.min(this.rankingScrollRow, maxScroll);
-    this.rankingEntries
-      .slice(this.rankingScrollRow, this.rankingScrollRow + visibleRows)
-      .forEach((entry, index) => {
-        const y = 362 - index * 50;
-        if (index % 2 === 1) {
-          this.roundRect(this.root!, 1084, 38, 96, y - 19, new Color(255, 255, 255, 95), new Color(0, 0, 0, 0), 8);
-        }
-        if (entry.isMe) {
-          this.roundRect(this.root!, 1084, 38, 96, y - 19, new Color(255, 244, 214, 210), new Color(0, 0, 0, 0), 10);
-        }
-        const medalColor = entry.rank === 1 ? C.yellow : entry.rank === 2 ? C.mint : entry.rank === 3 ? C.coral : new Color(236, 238, 241, 255);
-        this.circle(120, y, 16, medalColor, C.line);
-        this.text(rankLabel(entry.rank), 120, y, 15, C.ink, 32, 'CENTER', true);
-        const firstPlayer = entry.players[0];
-        this.circle(190, y, 15, new Color(232, 238, 230, 255), C.line);
-        this.text(((firstPlayer?.nickname || entry.nickname || '友')).slice(0, 1), 190, y, 14, C.ink, 30, 'CENTER', true);
-        // 服务端按队伍返回 players：单人 1 项、双人 2 项；isMe 逐项判断，不用昵称比对。
-        const names = entry.players.length > 0 ? entry.players.map((player) => player.nickname) : [entry.nickname];
-        const isMe = entry.players.some((player) => player.isMe) || entry.isMe;
-        this.text(names.join(' / ') + (isMe ? '（我）' : ''), 220, y, 20, isMe ? C.blueDeep : C.ink, 500, 'LEFT', true);
-        this.text(formatTime(entry.timeSec), 760, y, 19, C.ink, 120, 'LEFT');
-      });
-
-    if (this.rankingMine) {
-      this.text(
-        '我的名次：第 ' + this.rankingMine.rank + ' 名 / 共 ' + this.rankingTotal + ' 人',
-        96,
-        120,
-        14,
-        C.blueDeep,
-        620,
-        'LEFT',
-        true,
-      );
-    } else {
-      this.text('暂无成绩，通关后自动上榜。', 96, 120, 14, C.muted, 500, 'LEFT');
-    }
-  }
-
   private drawPartnerArchive(): void {
     if (this.rankingLoading && this.partnerEntries.length === 0) {
       this.cardPanel(340, 240, 600, 170, new Color(250, 250, 247, 255));
@@ -3795,7 +2881,6 @@ export class AppShellView extends Component {
     this.invitedPartnerId = partner.partnerId;
     this.invitedUntil = Date.now() + 60000;
     this.waitingInviteCode = code;
-    this.waitingInviteName = partner.nickname;
     this.waitingInviteUntil = Date.now() + 120000;
     const shared = this.shareRoomInvite(code, partner.nickname);
     this.roomStateSyncElapsed = 999;
@@ -4249,7 +3334,6 @@ export class AppShellView extends Component {
       this.text('已附加截图 ✓', leftX + 200, 150, 14, C.green, 160, 'LEFT', true);
       this.textButton('移除', leftX + 360, 150, 60, 30, () => {
         this.feedbackScreenshotFileId = '';
-        this.feedbackScreenshotPreview = '';
         this.feedbackStatus = '';
         this.feedbackStatusKind = 'idle';
         this.render();
@@ -4345,7 +3429,6 @@ export class AppShellView extends Component {
     try {
       const image = await chooseAndUploadWechatImage('feedback');
       this.feedbackScreenshotFileId = image.fileID;
-      this.feedbackScreenshotPreview = image.previewUrl;
       this.feedbackStatus = '截图已附加，提交时会一起带上。';
       this.feedbackStatusKind = 'success';
     } catch (error) {
@@ -4396,7 +3479,6 @@ export class AppShellView extends Component {
       this.recordFeedbackReceipt(payload, submittedAt, 'submitted', '已提交，感谢你的反馈！');
       this.feedbackContent = '';
       this.feedbackScreenshotFileId = '';
-      this.feedbackScreenshotPreview = '';
       this.feedbackStatus = '已提交，感谢你的反馈！';
       this.feedbackStatusKind = 'success';
     } catch (error) {
@@ -4799,10 +3881,8 @@ export class AppShellView extends Component {
     this.syncIntervalSec = 1.2;
     this.syncIdleRounds = 0;
     this.cloudSaveAvailable = false;
-    this.cloudSaveComplete = false;
     this.cloudSaveLoadCode = null;
     this.waitingInviteCode = null;
-    this.waitingInviteName = '';
     this.waitingInviteUntil = 0;
     this.noticeText = '';
     this.resetRoomStartSchedule();
@@ -4866,12 +3946,7 @@ export class AppShellView extends Component {
     });
   }
 
-  private async copyRoomCode(code: string): Promise<void> {
-    try {
-      await requireWechatPrivacy();
-    } catch {
-      // 隐私拒绝时仍然允许手动记录房间码。
-    }
+  private copyRoomCode(code: string): void {
     const runtime = (globalThis as {
       wx?: {
         setClipboardData?: (options: { data: string; success?: () => void; fail?: (error: unknown) => void }) => void;
@@ -4890,7 +3965,7 @@ export class AppShellView extends Component {
         // 开发者工具里可能无法调用，继续尝试浏览器剪贴板。
       }
     }
-    await this.copyRoomCodeInBrowser(code);
+    void this.copyRoomCodeInBrowser(code);
   }
 
   private showRoomCopyResult(copied: boolean): void {
@@ -5047,7 +4122,6 @@ export class AppShellView extends Component {
         fileID: uploadedFileId,
       });
       auditedFileID = audited.fileID;
-      this.profileAvatarSource = picked.previewUrl;
     } catch (error) {
       if (error instanceof CloudError && error.code === 3002) {
         this.profileNoticeText = '这张图片未通过安全审核，请换一张。';
@@ -5067,9 +4141,6 @@ export class AppShellView extends Component {
 
     try {
       const result = await this.cloudApi.updateProfile(this.state.profile.nickname, auditedFileID);
-      this.profileAvatarSource = await resolveWechatImageUrl(auditedFileID).catch(() => this.profileAvatarSource);
-      this.profileAvatarSpriteFrame = null;
-      this.profileAvatarLoadStarted = false;
       this.profileNoticeText = '头像已通过审核并保存。';
       this.setState({
         ...this.state,
@@ -5114,9 +4185,6 @@ export class AppShellView extends Component {
     this.syncIdleRounds = 0;
     this.resetRoomStartSchedule();
     this.profileNameDraft = '';
-    this.profileAvatarSpriteFrame = null;
-    this.profileAvatarSource = '';
-    this.profileAvatarLoadStarted = false;
     this.noticeText = '';
     this.profileNoticeText = '';
     // 退出账号只清账号态；跨关收藏和本机设置重新登录还要接着用。
@@ -5128,24 +4196,11 @@ export class AppShellView extends Component {
     this.render();
   }
 
-  private contentTitle(eyebrow: string, titleA: string, titleB: string): void {
-    this.text(eyebrow, 90, 565, 14, C.blueDeep, 420, 'LEFT', true);
-    this.text(titleA, 90, 508, 46, C.ink, 560, 'LEFT', true);
-    this.text(titleB, 90, 452, 46, C.blueDeep, 560, 'LEFT', true);
-  }
-
   private pageHeading(title: string, _body: string): void {
     // 页头只保留标题和一条分隔线，不再堆说明性小字。
     this.roundRect(this.root!, 5, 46, 70, 567, C.yellow, new Color(0, 0, 0, 0), 3);
     this.text(title, 88, 590, 34, C.ink, 620, 'LEFT', true);
     this.road(70, 531, 1210, 531, 1, C.lineSoft);
-  }
-
-  private levelSketchCard(x: number, y: number, w: number, h: number): void {
-    const node = this.currentPreviewNode();
-    this.roundRect(this.root!, w, h, x, y, new Color(255, 252, 246, 245), C.lineSoft, 22);
-    this.text(node.title + ' · ' + node.place, x + 30, y + h - 40, 18, C.ink, w - 60, 'LEFT', true);
-    this.drawLevelSketch(node.levelId, x + 24, y + 30, w - 48, h - 92);
   }
 
   private currentPreviewNode(): MapNodeView {
@@ -5314,43 +4369,6 @@ export class AppShellView extends Component {
     if (avatarUrl) this.prefetchAvatars([avatarUrl]);
   }
 
-  private drawProfileAvatar(x: number, y: number, radius: number, nickname: string, avatarUrl?: string): void {
-    this.circle(x, y, radius + 3, C.paper, C.line);
-    if (avatarUrl && this.profileAvatarSpriteFrame) {
-      const holder = this.makeNode('profile-avatar-mask', this.root!, radius * 2, radius * 2, x - radius, y - radius);
-      const mask = holder.addComponent(Mask);
-      mask.type = Mask.Type.GRAPHICS_ELLIPSE;
-      mask.segments = 64;
-      const imageNode = this.makeNode('profile-avatar-image', holder, radius * 2, radius * 2, 0, 0);
-      const sprite = imageNode.addComponent(Sprite);
-      sprite.spriteFrame = this.profileAvatarSpriteFrame;
-      sprite.sizeMode = Sprite.SizeMode.CUSTOM;
-      imageNode.getComponent(UITransform)!.setContentSize(radius * 2, radius * 2);
-      return;
-    }
-
-    this.circle(x, y, radius, C.yellow);
-    this.text(nickname.slice(0, 1) || '我', x, y, 26, C.ink, radius * 2, 'CENTER', true);
-    if (!avatarUrl || this.profileAvatarLoadStarted) return;
-    this.profileAvatarLoadStarted = true;
-    resolveWechatImageUrl(avatarUrl)
-      .then((resolvedUrl) => {
-        this.profileAvatarSource = resolvedUrl;
-        assetManager.loadRemote<ImageAsset>(resolvedUrl, (error, image) => {
-          if (error || !image || this.profileAvatarSource !== resolvedUrl) {
-            this.profileAvatarLoadStarted = false;
-            return;
-          }
-          this.profileAvatarSpriteFrame = SpriteFrame.createWithImage(image);
-          this.profileAvatarLoadStarted = false;
-          if (this.state.page === 'settings') this.render();
-        });
-      })
-      .catch(() => {
-        this.profileAvatarLoadStarted = false;
-      });
-  }
-
   private drawCameraBadge(x: number, y: number): void {
     this.circle(x, y, 15, C.white, new Color(207, 212, 218, 255));
     const node = this.makeNode('camera-badge', this.root!, 22, 18, x - 11, y - 9);
@@ -5389,14 +4407,6 @@ export class AppShellView extends Component {
     saveUiSettings(this.store, next.settings);
     this.setState(next);
     this.syncBackgroundMusic();
-  }
-
-  private backButton(page: 'home' | 'mode'): void {
-    this.backButtonAt(page, 98, 105);
-  }
-
-  private backButtonAt(page: 'home' | 'mode', x: number, y: number): void {
-    this.button('返回', x, y, 110, 42, () => this.setState(navigateTo(this.state, page)), C.white, C.ink);
   }
 
   private setState(state: AppState): void {
@@ -5483,48 +4493,6 @@ export class AppShellView extends Component {
     }, new Color(0, 0, 0, 0), C.white, false);
   }
 
-  private mapLabel(text: string, x: number, y: number): void {
-    this.roundRect(this.root!, 90, 22, x - 45, y - 11, new Color(255, 255, 255, 190), new Color(255, 255, 255, 0), 4);
-    this.text(text, x, y, 12, C.ink, 86, 'CENTER', true);
-  }
-
-  private polygon(points: number[][], fill: Color, stroke: Color, lineWidth: number): void {
-    const node = this.makeNode('polygon', this.root!, W, H, 0, 0);
-    const g = node.addComponent(Graphics);
-    g.fillColor = fill;
-    g.strokeColor = stroke;
-    g.lineWidth = lineWidth;
-    g.moveTo(points[0][0], points[0][1]);
-    for (let i = 1; i < points.length; i += 1) {
-      g.lineTo(points[i][0], points[i][1]);
-    }
-    g.close();
-    g.fill();
-    g.stroke();
-  }
-
-  private wave(x1: number, y: number, x2: number, _y2: number): void {
-    const node = this.makeNode('wave', this.root!, W, H, 0, 0);
-    const g = node.addComponent(Graphics);
-    g.strokeColor = new Color(95, 141, 145, 255);
-    g.lineWidth = 3;
-    const mid = (x1 + x2) / 2;
-    g.moveTo(x1, y);
-    g.bezierCurveTo(x1 + 24, y + 12, mid - 8, y - 12, mid + 18, y);
-    g.bezierCurveTo(mid + 42, y + 12, x2 - 22, y - 12, x2, y);
-    g.stroke();
-  }
-
-  private arcBridge(x1: number, y: number, x2: number, _y2: number): void {
-    const node = this.makeNode('bridge', this.root!, W, H, 0, 0);
-    const g = node.addComponent(Graphics);
-    g.strokeColor = new Color(139, 128, 112, 255);
-    g.lineWidth = 6;
-    g.moveTo(x1, y);
-    g.bezierCurveTo(x1 + 18, y + 24, x2 - 18, y + 24, x2, y);
-    g.stroke();
-  }
-
   private train(x: number, y: number, width: number): void {
     this.rect(this.root!, width * 0.28, 15, x, y, C.coral, C.ink);
     this.rect(this.root!, width * 0.34, 15, x + width * 0.33, y, C.yellow, C.ink);
@@ -5546,45 +4514,6 @@ export class AppShellView extends Component {
     }
   }
 
-  private gate(x: number, y: number, w: number, h: number): void {
-    const cx = x + w * 0.47;
-    const baseY = y + h * 0.08;
-    const gateW = w * 0.24;
-    const gateH = h * 0.22;
-    this.ellipse(cx, baseY + gateH * 0.92, gateW * 0.58, gateH * 0.17, new Color(239, 231, 211, 230), new Color(128, 119, 101, 122));
-    this.rect(this.root!, gateW * 0.18, gateH * 0.62, cx - gateW * 0.48, baseY + gateH * 0.13, new Color(217, 173, 86, 255), C.ink);
-    this.rect(this.root!, gateW * 0.18, gateH * 0.62, cx + gateW * 0.3, baseY + gateH * 0.13, new Color(217, 173, 86, 255), C.ink);
-    this.triangle(cx - gateW * 0.6, baseY + gateH * 0.72, cx, baseY + gateH * 1.12, cx + gateW * 0.6, baseY + gateH * 0.72, C.coral);
-    this.rect(this.root!, gateW * 0.83, gateH * 0.16, cx - gateW * 0.415, baseY + gateH * 0.57, C.yellow, C.ink);
-    this.rect(this.root!, gateW * 0.48, gateH * 0.32, cx - gateW * 0.24, baseY + gateH * 0.16, C.paper, C.ink);
-    this.text('南门', cx, baseY + gateH * 0.69, 14, C.ink, gateW * 0.7, 'CENTER', true);
-  }
-
-  private southGateArch(x: number, y: number, width: number, height: number): void {
-    const center = x + width / 2;
-    this.ellipse(center, y + height * 0.8, width * 0.48, height * 0.18, new Color(239, 231, 211, 230), new Color(128, 119, 101, 122));
-    this.rect(this.root!, width * 0.15, height * 0.64, x + width * 0.03, y + height * 0.18, new Color(217, 173, 86, 255), C.ink);
-    this.rect(this.root!, width * 0.15, height * 0.64, x + width * 0.82, y + height * 0.18, new Color(217, 173, 86, 255), C.ink);
-    this.triangle(center - width * 0.53, y + height * 0.73, center, y + height * 1.08, center + width * 0.53, y + height * 0.73, C.coral);
-    this.rect(this.root!, width * 0.8, height * 0.14, x + width * 0.1, y + height * 0.58, C.yellow, C.ink);
-    this.rect(this.root!, width * 0.46, height * 0.32, x + width * 0.27, y + height * 0.17, C.paper, C.ink);
-    this.text('南门', center, y + height * 0.69, 15, C.ink, width * 0.64, 'CENTER', true);
-  }
-
-  private southGateGrove(x: number, y: number, w: number, h: number): void {
-    const trees = [
-      [0.08, 0.22, 18], [0.2, 0.48, 22], [0.32, 0.18, 16], [0.42, 0.58, 24],
-      [0.55, 0.28, 20], [0.68, 0.58, 23], [0.8, 0.2, 17], [0.92, 0.45, 21],
-      [0.28, 0.82, 17], [0.58, 0.86, 18], [0.78, 0.82, 16],
-    ];
-    trees.forEach((tree, index) => {
-      const color = index % 3 === 0 ? new Color(65, 111, 75, 255) : new Color(83, 135, 84, 255);
-      this.circle(x + w * tree[0], y + h * tree[1], tree[2], color, new Color(52, 88, 61, 255));
-      this.circle(x + w * tree[0] - 4, y + h * tree[1] + 4, tree[2] * 0.58, new Color(109, 159, 96, 210));
-    });
-    this.ellipse(x + w * 0.5, y + h * 0.53, w * 0.46, h * 0.17, new Color(76, 112, 73, 75), new Color(52, 88, 61, 120));
-  }
-
   private grove(x: number, y: number, w: number, h: number): void {
     const spots = [
       [0.12, 0.25], [0.34, 0.38], [0.55, 0.22], [0.76, 0.42],
@@ -5595,14 +4524,6 @@ export class AppShellView extends Component {
     });
     this.rect(this.root!, w * 0.28, 6, x + w * 0.18, y + h * 0.02, new Color(143, 118, 94, 255), new Color(101, 77, 61, 255));
     this.rect(this.root!, w * 0.28, 6, x + w * 0.58, y, new Color(143, 118, 94, 255), new Color(101, 77, 61, 255));
-  }
-
-  private treeRows(x: number, y: number, w: number, h: number): void {
-    for (let i = 0; i < 7; i += 1) {
-      const yy = y + h * (0.18 + i * 0.09);
-      this.circle(x + w * 0.46, yy, 8, new Color(93, 147, 97, 255), new Color(55, 96, 70, 255));
-      this.circle(x + w * 0.54, yy, 8, new Color(93, 147, 97, 255), new Color(55, 96, 70, 255));
-    }
   }
 
   private makeNode(name: string, parent: Node, width: number, height: number, x: number, y: number): Node {
