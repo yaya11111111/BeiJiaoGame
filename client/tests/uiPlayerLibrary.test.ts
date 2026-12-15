@@ -79,3 +79,19 @@ describe('cross-level collection (FR-11 / FR-12)', () => {
     expect(loadPlayerLibrary(store)).toEqual(library);
   });
 });
+
+describe('第六至十关已上线彩蛋目录',()=>{
+  it.each(['06','07','08','09','10'])('L%s 未游玩和旧缓存缺总数时也显示 0/1，不伪造发现',async n=>{
+    const { LEVEL_EGG_CATALOG }=await import('../assets/scripts/ui/PlayerLibrary');
+    const { readFileSync }=await import('node:fs');
+    const config=JSON.parse(readFileSync(new URL(`../assets/resources/configs/level.${n}.json`,import.meta.url),'utf8'));
+    expect(LEVEL_EGG_CATALOG['L'+n]).toEqual(config.eggs.map((e:any)=>({eggId:e.eggId,title:e.title})));
+    const library=emptyLibrary();expect(eggTotalForLevel(library,'L'+n)).toBe(1);expect(countDiscoveredEggs(library,'L'+n)).toBe(0);
+    expect(library.eggs).toEqual([]);expect(library.eggTotals).toEqual({});
+  });
+  it('保留历史发现和服务端更大的总数',()=>{
+    const library=libraryFromUnknown({clues:[],eggs:[{eggId:'L06_egg_model_train',title:'展柜里的准点列车',levelId:'L06',foundAt:1}],eggTotals:{L10:2}});
+    expect(countDiscoveredEggs(library,'L06')).toBe(1);expect(eggTotalForLevel(library,'L06')).toBe(1);expect(eggTotalForLevel(library,'L10')).toBe(2);
+    expect(library.eggs[0].title).toBe('展柜里的准点列车');
+  });
+});

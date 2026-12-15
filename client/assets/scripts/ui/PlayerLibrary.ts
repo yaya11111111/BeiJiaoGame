@@ -1,19 +1,47 @@
 /**
- * 跨关收藏：线索道具 + 关卡彩蛋的本地图鉴数据。
- *
- * 需求（FR-11 / FR-12 / FR-13）把「通关、发现隐藏线索或关卡彩蛋」都算进图鉴，
- * 但服务端目前没有 `library.*` / 彩蛋记录接口（见 `接口需求.md`），D 的关卡配置
- * 也还没有彩蛋字段。所以 E 先把**页面这一侧**做成可用的：
- *
- * - D 的 `LevelReview.items` 里带出来的道具，按 `itemId` 去重后累积；
- * - D 将来在 `LevelReview` 上补 `eggs: { found, total, titles }`，这里直接接住；
- * - 二者都写本地缓存，换次启动还在；接上 C 的收藏接口后把 `load/save` 换掉即可。
- *
- * 这个文件不 import `cc`，也不直接碰 `wx`（存储走 `LocalStore`）。
+ * 跨关收藏：线索道具和个人彩蛋发现记录。
+ * 关卡发现事件及结算结果更新记录；已上线目录提供未游玩关卡的彩蛋总数。
+ * 存储通过 LocalStore 读写，不依赖 Cocos 或微信运行环境。
  */
 
 import type { KeyValueStore } from './LocalStore';
 import { readJson, writeJson } from './LocalStore';
+
+/** 已上线的第六至十关彩蛋目录，未进入或结算关卡时也能显示配置总数。
+ * 只提供目录，不会创建发现记录；测试与关卡 JSON 核对，避免两侧漏同步。
+ */
+export const LEVEL_EGG_CATALOG: Record<string, Array<{ eggId: string; title: string }>> = {
+  "L06": [
+    {
+      "eggId": "L06_egg_model_train",
+      "title": "展柜里的准点列车"
+    }
+  ],
+  "L07": [
+    {
+      "eggId": "L07_egg_graduation",
+      "title": "屋顶上的学士帽"
+    }
+  ],
+  "L08": [
+    {
+      "eggId": "L08_egg_empty_stands",
+      "title": "想象中的满场掌声"
+    }
+  ],
+  "L09": [
+    {
+      "eggId": "L09_egg_binders",
+      "title": "文件夹的站岗日常"
+    }
+  ],
+  "L10": [
+    {
+      "eggId": "L10_egg_cat",
+      "title": "书柜旁的小猫"
+    }
+  ]
+};
 
 export interface CollectedClue {
   itemId: string;
@@ -48,7 +76,7 @@ export function recordEggDiscovery(
 export interface PlayerLibrary {
   clues: CollectedClue[];
   eggs: EggDiscovery[];
-  /** 关卡 → 该关配置的彩蛋总数（`LevelReview` 给了才记）；没配置就不出现 */
+  /** 关卡上报的彩蛋总数；展示时结合已上线目录，不依赖先通关。 */
   eggTotals: Record<string, number>;
 }
 
@@ -59,7 +87,7 @@ export interface CollectedItemLike {
   hidden?: boolean;
 }
 
-/** 关卡结算带回来的彩蛋结果。D 还没实现，先按这个形状接住。 */
+/** 关卡结算带回来的彩蛋结果。 */
 export interface EggSummary {
   found: number;
   total: number;
@@ -152,7 +180,8 @@ export function countDiscoveredEggs(library: PlayerLibrary, levelId: string): nu
 
 export function eggTotalForLevel(library: PlayerLibrary, levelId: string): number {
   const total = library.eggTotals[levelId];
-  return typeof total === 'number' && total > 0 ? total : 0;
+  const reported = typeof total === 'number' && Number.isFinite(total) && total > 0 ? total : 0;
+  return Math.max(reported, (LEVEL_EGG_CATALOG[levelId] ?? []).length);
 }
 
 export function cluesForLevel(library: PlayerLibrary, levelId: string): CollectedClue[] {
