@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 使用本机导出的微信构建配置，独立生成本地调试包或远程美术发布包。 */
-import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, mkdtempSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, mkdtempSync, copyFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
@@ -77,6 +77,16 @@ if (result.error || ![0, 36].includes(result.status)) throw result.error || new 
 const output = join(root, 'client/build', outputName);
 const settingsName = readdirSync(join(output, 'src')).find(name => /^settings(?:\..+)?\.json$/.test(name));
 const settings = JSON.parse(readFileSync(join(output, 'src', settingsName), 'utf8'));
+// 微信开发者工具的预览分析会直接读取 src/settings.json，MD5 构建仍保留原引用。
+if (settingsName !== 'settings.json') copyFileSync(join(output, 'src', settingsName), join(output, 'src/settings.json'));
+// Creator 的微信分包入口兼容：平台用 game.js，Cocos 按 index.js 加载。
+const subpackages = join(output, 'subpackages');
+if (existsSync(subpackages)) for (const entry of readdirSync(subpackages, { withFileTypes: true })) {
+  if (!entry.isDirectory()) continue;
+  const dir = join(subpackages, entry.name);
+  if (existsSync(join(dir, 'game.js')) && !existsSync(join(dir, 'index.js'))) copyFileSync(join(dir, 'game.js'), join(dir, 'index.js'));
+}
+
 if (remote && (!settings.assets.remoteBundles.includes('levels') || settings.assets.server !== releaseRoot)) {
   throw new Error('远程配置未生效：检查 levels Bundle 的构建覆盖配置');
 }
