@@ -218,11 +218,12 @@ export class TrainView {
 
   render(model: TrainModel, currentView: ViewId, interactive: boolean): void {
     const isA = currentView === 'A';
+    this.node.active = isA;
     this.map.active = isA; this.controls.active = isA; this.routeLabel.node.active = isA; this.rules.active = !isA;
     if (!isA) this.showManualPage();
     this.train.setPosition(model.point[0], -model.point[1]);
     this.train.angle = model.angle;
-    const key = JSON.stringify([currentView, model.revision, interactive]);
+    const key = JSON.stringify([currentView, model.revision, model.shaftInstalled, interactive]);
     if (key === this.lastKey) return;
     this.lastKey = key;
     this.phase.string = model.phase === 'done' ? '十站测试完成' : model.phase === 'formal' ? '第三轮 · 正式模式' :
@@ -235,9 +236,9 @@ export class TrainView {
     for (const id of ['A', 'B', 'C', 'D']) {
       const node = this.lights.get(id)!;
       const blue = model[id.toLowerCase() as 'a' | 'b' | 'c' | 'd'];
-      const locked = id === 'C' && !model.b;
+      const locked = id === 'C' && (!model.b || model.shaftInstalled === false);
       const label = node.getChildByName('text')!.getComponent(Label)!;
-      label.string = `${id} ${blue ? '蓝' : '白'}${locked ? '·锁定' : ''}`;
+      label.string = `${id} ${blue ? '蓝' : '白'}${locked ? model.shaftInstalled === false ? '·缺杆' : '·锁定' : ''}`;
       label.color = blue ? new Color(22, 79, 145) : new Color(55, 62, 70);
       setButtonFill(node, locked ? new Color(157, 162, 170) : blue ? new Color(157, 210, 255) : new Color(244, 246, 249));
     }

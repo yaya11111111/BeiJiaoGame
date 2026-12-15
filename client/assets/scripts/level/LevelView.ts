@@ -46,6 +46,7 @@ import { LevelSound } from './LevelSound';
 import type { SoundCue } from './LevelSound';
 import { LevelAudioView } from './LevelAudioView';
 import { TrainView } from './TrainView';
+import { TapEggView } from './TapEggView';
 import { loadLevelImage } from './LevelAssetsView';
 import { DetailPopupView } from './DetailPopupView';
 import { LevelSync } from './LevelSync';
@@ -71,6 +72,7 @@ import {
   makeButton,
   makeCircleButton,
   safeInsets,
+  setButtonFill,
   uiNode,
   type SafeInsets,
 } from './UiKitView';
@@ -160,6 +162,8 @@ const BAG_BUTTON_SIZE = 84;
 @ccclass('LevelView')
 export class LevelView extends Component {
   private trainView: TrainView | null = null;
+  private tapEggView: TapEggView | null = null;
+  private presentedScenes = new Set<string>();
   modalHost:Node|null=null;
   isDetailOpen():boolean{return this.detailPopup?.isOpen()??false;}
   private guideStory: GuideStory | null = null;
@@ -367,6 +371,9 @@ export class LevelView extends Component {
     if (!this.guideStory?.isOpening) this.runtime?.tick(dt, this.autoHintsEnabled && !this.detailPopup?.isOpen() &&
       !this.stampAnimNode && !this.routePuzzle?.isOpen() && !this.hintHistory?.isOpen() && this.dialogDragY === null);
     this.sync?.tick(dt, this.isAwaitingResult());
+    // 另开特写/拼图时结束场景彩蛋，避免在遮罩后继续播放或补响猫叫。
+    if (this.detailPopup?.isOpen() || this.routePuzzle?.isOpen() || this.hintHistory?.isOpen() || this.stampAnimNode) this.tapEggView?.clear();
+    else this.tapEggView?.update(dt, this.originalSize, this.box);
     const train = this.runtime?.getTrainModel();
     if (train && this.runtime) this.trainView?.render(train, this.runtime.getCurrentView(), this.runtime.canInteract());
     if (this.itemNotice?.remainingSec()) this.itemNotice.update(dt, this.box.width, this.box.height, this.insets());
@@ -376,6 +383,7 @@ export class LevelView extends Component {
   onDestroy(): void {
     // 异步资源回调可能晚于节点析构返回；此后不能再访问已被 Cocos 清空的字段。
     this.disposed = true;
+    this.tapEggView?.clear();
     this.levelAudio?.dispose();
     this.levelAudio = null;
     if (this.finishTimer !== null) clearTimeout(this.finishTimer);
@@ -723,6 +731,7 @@ export class LevelView extends Component {
     const sceneKey = this.sceneKeyOf(state);
     const viewChanged = sceneKey !== this.renderedSceneKey;
     if (state.status !== 'playing' || state.awaitingResult || viewChanged) {
+      this.tapEggView?.clear();
       this.cancelHintPress();
       this.hintHistory?.close();
       this.pendingFormNodeId = null; this.lastInputKey = '';
@@ -748,7 +757,7 @@ export class LevelView extends Component {
     // 库存/选中变了就把背包面板重画一遍（面板关着时它自己会跳过）
     this.refreshInventoryPanel();
 
-    if (state.train) {
+    if (state.train && state.currentView === 'A') {
       this.renderedSceneKey = sceneKey;
       this.renderView(state);
       return;
@@ -1005,7 +1014,7 @@ export class LevelView extends Component {
 
   /** 展示已配置的热点特写；调用方负责触发时机，未配置则跳过。 */
   private openDetail(nodeId: string, force = false): void {
-    if (nodeId === 'hs_a_fragment_02' && this.routePuzzle) {
+    if ((nodeId === 'hs_a_fragment_02' || nodeId === 'hs_b_fragment_02') && this.routePuzzle) {
       this.openRoutePuzzle();
       return;
     }
@@ -1194,6 +1203,11 @@ export class LevelView extends Component {
 
   /** 本地及远端操作共用成功动画入口；揭示叠图按 nodeId 去重。 */
   private onHotspotUsed(event: HotspotUsedEvent): void {
+    if (this.config?.levelId === 'L08' && event.produced.indexOf('baton_waiting') !== -1
+      && this.runtime?.getCurrentView() === 'B' && this.runtime.getCurrentScene() === 'receiver') {
+      const button = this.hotspotConfigs.get('hs_b_take_baton');
+      if (button) this.showSuccessFeedback(button);
+    }
     if(event.viewId!==this.runtime?.getCurrentView())return;
     const hotspot = this.hotspotConfigs.get(event.nodeId);
     const animatingStamp = !!hotspot?.stampAnimation;
@@ -1206,6 +1220,9 @@ export class LevelView extends Component {
     // 盖章动画：本地和远端都在这里播；本地点完还会走一次 openDetail，那里会去重
     if (hotspot?.stampAnimation && !this.stampAnimNode) {
       this.playStampAnimation(hotspot.stampAnimation);
+    }
+    if (hotspot && ['hs_a_triangle_gate','hs_a_stamp','hs_b_replace'].indexOf(event.nodeId) !== -1) {
+      this.showSuccessFeedback(hotspot);
     }
     const overlay = hotspot?.revealOverlay;
     if (!overlay || this.revealOverlayNodes.has(event.nodeId)) return;
@@ -1224,6 +1241,32 @@ export class LevelView extends Component {
           }
         }
       : undefined);
+  }
+
+  /** 只在本次成功时画临时反馈；无触摸处理，不遮挡后续操作。 */
+  private showSuccessFeedback(hotspot: HotspotConfig): void {
+    if (!this.boardLayer) return;
+    const rect = mapRectIntoBox(hotspot.rect, this.originalSize, this.box);
+    const key = `feedback:${hotspot.nodeId}`;
+    const node = uiNode(key, this.boardLayer, rect.w, rect.h, 0.5, 0.5);
+    node.setPosition(rect.x + rect.w / 2, rect.y + rect.h / 2);
+    const graphics = node.addComponent(Graphics);
+    graphics.strokeColor = new Color(100, 224, 187); graphics.lineWidth = 3;
+    graphics.roundRect(-rect.w / 2, -rect.h / 2, rect.w, rect.h, 6); graphics.stroke();
+    const opacity = node.addComponent(UIOpacity);
+    this.revealOverlayNodes.set(key, node);
+    const hide = () => {
+      if (this.revealOverlayNodes.get(key) === node) this.revealOverlayNodes.delete(key);
+      if (node.isValid) this.destroyNode(node);
+    };
+    if (['hs_b_replace','hs_a_triangle_gate','hs_b_take_baton'].indexOf(hotspot.nodeId) !== -1) {
+      tween(node).to(0.12, { scale: new Vec3(1.04, 1.04, 1) }, { easing: 'quadOut' })
+        .to(0.18, { scale: new Vec3(1, 1, 1) }, { easing: 'quadInOut' }).call(hide).start();
+    } else {
+      opacity.opacity = 0;
+      tween(opacity).to(0.12, { opacity: 180 }, { easing: 'quadOut' }).delay(0.35)
+        .to(0.2, { opacity: 0 }, { easing: 'quadIn' }).call(hide).start();
+    }
   }
 
   /** 按状态补齐揭示效果，供读档、切场景及事件遗漏时使用；animate=false 直接显示最终态。 */
@@ -1289,6 +1332,27 @@ export class LevelView extends Component {
       const key = `egg:${egg.eggId}`;
       if (!this.revealOverlayNodes.has(key)) this.showOverlay(key, egg.overlay, animate);
     }
+  }
+
+  private handleTapEgg(nodeId: string): boolean {
+    const animation = this.eggByNode.get(nodeId)?.tapAnimation;
+    if (!animation) return false;
+    if (!this.boardLayer || !this.runtime?.getState().hotspots.some(spot => spot.nodeId === nodeId && spot.enabled)) return true;
+    if (!this.tapEggView) this.tapEggView = new TapEggView(this.boardLayer,
+      (key, done) => this.loadFrame(key, done), {
+        prepare: key => this.levelAudio?.prepare(key) ?? Promise.resolve(),
+        play: key => this.levelAudio?.playEgg(key), stop: () => this.levelAudio?.stopEgg(),
+      }, id => {
+        if (this.detailPopup?.isOpen() || this.routePuzzle?.isOpen() || this.hintHistory?.isOpen() || this.stampAnimNode) {
+          this.tapEggView?.clear(); return;
+        }
+        // 猫的落点在下半屏，清除旧对白和展开的背包，不改变对话框尺寸。
+        this.inventoryPanel?.close();
+        if (this.runtime?.getState().lastLine) this.runtime.say('');
+        this.runtime?.triggerEgg(id);
+      });
+    this.tapEggView.tap(nodeId, animation, Date.now() / 1000, this.originalSize, this.box);
+    return true;
   }
 
   /**
@@ -1581,7 +1645,7 @@ export class LevelView extends Component {
   private renderView(state: LevelViewModel): void {
     const config = this.config;
     if (!config) return;
-    if (config.mechanic === 'campusTrain' && state.train) {
+    if (config.mechanic === 'campusTrain' && state.train && state.currentView === 'A') {
       if (this.bgNode) this.bgNode.active = false;
       if (!this.trainView && this.boardLayer) {
         this.trainView = new TrainView(this.boardLayer, this.box, this.insets(), config.views.B.hotspots[0]?.text ?? '',
@@ -1592,6 +1656,9 @@ export class LevelView extends Component {
       this.refreshHud(state);
       return;
     }
+
+    if (this.trainView) this.trainView.node.active = false;
+    if (this.bgNode) this.bgNode.active = true;
 
     // 背景图由运行时按「当前场景」算好放在 state.assetKey 里，界面不自己去翻配置
     const assetKey = state.assetKey;
@@ -1620,6 +1687,17 @@ export class LevelView extends Component {
       this.hasBackdrop = frame !== null;
 
       this.layoutBackground(frame, assetKey);
+      // 首次实际探索新场景时淡入；初次挂载/恢复和重复查看直接呈现最终图。
+      if (frame && this.bgNode && this.displayedSceneKey !== sceneKey) {
+        const opacity = this.bgNode.getComponent(UIOpacity) ?? this.bgNode.addComponent(UIOpacity);
+        Tween.stopAllByTarget(opacity); opacity.opacity = 255;
+        if (this.displayedSceneKey && !this.presentedScenes.has(sceneKey)
+          && ['L06','L07','L08','L09'].indexOf(config.levelId) !== -1) {
+          opacity.opacity = 0;
+          tween(opacity).to(0.25, { opacity: 255 }, { easing: 'quadOut' }).start();
+        }
+        this.presentedScenes.add(sceneKey);
+      }
       this.displayedSceneKey = sceneKey;
       // **必须取最新状态，不能用闭包里那份**：换图是异步的，回调可能比
       // 「切场景后马上说的那句话」还晚。用旧快照刷 HUD 的话，那份里 lastLine
@@ -1933,6 +2011,21 @@ export class LevelView extends Component {
     }
     const buttonText = controlConfig?.buttonLabel;
     if (buttonText) {
+      if (controlConfig?.rightBottomSlot !== undefined) {
+        let control = node.getChildByName('control');
+        if (!control) {
+          control = makeButton(node, 'control', buttonText, w, h, w / 2, h / 2,
+            () => this.onHotspotClick(spot.nodeId));
+          // 子按钮已经派发一次点击，不再冒泡到父热点重复执行。
+          control.on(Node.EventType.TOUCH_END, (event: EventTouch) => { event.propagationStopped = true; });
+        }
+        const label = control.getChildByName('text')!.getComponent(Label)!;
+        label.string = spot.done ? '已完成' : buttonText;
+        label.fontSize = 24;
+        setButtonFill(control, spot.enabled ? COLOR.button : COLOR.buttonAlt);
+        node.active = true;
+        return;
+      }
       let control = node.getChildByName('control');
       if (!control) {
         control = uiNode('control', node, w, h, 0, 0); control.addComponent(Graphics);
@@ -2494,7 +2587,7 @@ export class LevelView extends Component {
       this.refreshGuideTutorial();
       return;
     }
-    if ((this.levelId === 'GUIDE' || this.levelId === 'L08' || this.levelId === 'L09') && this.dialogDragDistance + Math.abs(deltaY) < 8) {
+    if (this.dialogDragDistance + Math.abs(deltaY) < 8) {
       this.runtime?.say(''); return;
     }
     this.scrollDialog(deltaY);
@@ -2607,6 +2700,8 @@ export class LevelView extends Component {
       else this.detailPopup?.open(doneKey);
       return;
     }
+
+    if (this.handleTapEgg(nodeId)) return;
 
     // 优先处理连续点击彩蛋，命中后不再派发热点操作。
     if (this.handleKnock(nodeId)) return;
@@ -2752,6 +2847,8 @@ export class LevelView extends Component {
 
   /** 单人重开重置当前运行时；双人从房间重新开局。 */
   private onRestartClick(): void {
+    this.tapEggView?.clear();
+    this.presentedScenes.clear();
     this.cardBacksVisible = false;
     this.levelAudio?.cancel();
     this.closeStampAnimation();

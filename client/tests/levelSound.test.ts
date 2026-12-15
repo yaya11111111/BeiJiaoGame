@@ -1,3 +1,4 @@
+import { collectL06 } from './exploreL06';
 import { readFileSync, existsSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,12 +14,13 @@ describe('A 的关键音效触发',()=>{
   const {c,keys,sound}=setup(6);const runtime=new LevelRuntime(c,{mode:'solo'});
   runtime.on('item:obtained',({item})=>sound.pickup(item));
   runtime.on('hotspot:used',event=>sound.used(event.nodeId,event.produced,runtime.getInventory().map(i=>i.itemId)));
-  const boards=c.views.A.hotspots.filter(h=>h.action==='pickup'&&typeof h.itemId==='string'&&h.itemId.startsWith('board_'));
-  expect(boards).toHaveLength(6);
-  for(const [index,board] of boards.entries()){
-   expect(runtime.click(board.nodeId).ok).toBe(true);expect(keys).toEqual(Array(index+1).fill('C01'));
-  }
-  runtime.click(boards[0].nodeId);sound.used('hs_a_slot_tl',['placed_tl'],[]);expect(keys).toEqual([...Array(6).fill('C01'),'C05']);
+  collectL06(runtime);
+  expect(keys.filter(key=>key==='C01')).toHaveLength(7); // 六板与螺丝刀
+  const before=keys.slice();
+  runtime.switchView('B'); runtime.goToScene('trial_removed');
+  runtime.click('hs_b_removed_recovery');
+  expect(keys).toEqual(before);
+
  });
  it.each(['ev_author','ev_send','ev_transit','ev_receive','ev_exec','restored_task'])('第九关获得新证据或任务单 %s 使用获得声',id=>{
   const {c,keys,sound}=setup(9);
@@ -148,9 +150,9 @@ it('实际盖章动画接管C06后，操作确认时只播放领取券获得声�
 });
 
 it('第6关实际取得地图残片进入背包时有获得声，其他所有可见地图也有获得声',()=>{
- const {c,keys,sound}=setup(6);const r=new LevelRuntime(c,{mode:'solo',restore:{inventory:[],revealed:['hs_a_fragment_02'],doneHotspots:[],wrongCount:0,stage:'',views:{A:'open',B:null}}});
+ const {c,keys,sound}=setup(6);const r=new LevelRuntime(c,{mode:'solo',initialView:'B',restore:{inventory:[],revealed:[],doneHotspots:[],wrongCount:0,stage:'',views:{A:'open',B:'open'}}});
  r.on('item:obtained',({item})=>sound.pickup(item));
- expect(r.click('hs_a_fragment_02').ok).toBe(true);expect(keys).toEqual(['C01']);
+ expect(r.click('hs_b_fragment_02').ok).toBe(true);expect(keys).toEqual(['C01']);
 });
 it.each([[2,'hs_b_slot_sign'],[6,'hs_a_slot_tl'],[9,'hs_a_evidence_slot_0'],[10,'hs_a_card_slot_1']] as const)('第%d关正确拼放只响一次，重复同步不重播', (n,node)=>{
  const {sound,keys}=setup(n);sound.used(node,[],[]);sound.used(node,[],[]);expect(keys).toEqual(['C05']);
@@ -200,4 +202,13 @@ it.each(['hs_a_b1_switch','hs_a_b1_clamp','hs_a_b1_fuse','hs_a_b1_wire_tri','hs_
 });
 it('合闸只播放原通电声，不叠加机械卡扣声',()=>{
  const {sound,keys}=setup(10);sound.used('hs_a_b1_main',['power_on'],['power_on']);expect(keys).toEqual(['L10-01']);
+});
+
+it('第七关操作杆只有安装成功响一次短机械装配声，未选、选错及重复操作不响',()=>{
+ const {c,sound,keys}=setup(7);const r=new LevelRuntime(c,{mode:'solo',initialView:'B',restore:{inventory:['c_shaft','route_fragment_3'],revealed:[],doneHotspots:[],wrongCount:0,stage:'general',views:{A:null,B:'general'}}});
+ r.on('hotspot:used',event=>sound.used(event.nodeId,event.produced,r.getInventory().map(i=>i.itemId)));
+ expect(r.click('hs_b_install_shaft').ok).toBe(false);expect(keys).toEqual([]);
+ r.selectItem('route_fragment_3');expect(r.click('hs_b_install_shaft').ok).toBe(false);expect(keys).toEqual([]);
+ r.selectItem('c_shaft');expect(r.click('hs_b_install_shaft').ok).toBe(true);expect(keys).toEqual(['C03']);
+ r.click('hs_b_install_shaft');sound.used('hs_b_install_shaft',['c_shaft_installed'],[]);expect(keys).toEqual(['C03']);
 });

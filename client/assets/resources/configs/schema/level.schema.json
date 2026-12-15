@@ -282,6 +282,115 @@
         "type": "string",
         "minLength": 1
       }
+    },
+    "eggs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "eggId",
+          "title",
+          "nodeId"
+        ],
+        "properties": {
+          "eggId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "nodeId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "viewId": {
+            "enum": [
+              "A",
+              "B"
+            ]
+          },
+          "once": {
+            "type": "boolean"
+          },
+          "triggerItem": {
+            "type": "string"
+          },
+          "overlay": {
+            "type": "object"
+          },
+          "knock": {
+            "type": "object"
+          },
+          "door": {
+            "type": "object"
+          },
+          "glow": {
+            "type": "object"
+          },
+          "tapAnimation": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "taps",
+              "maxGapSec",
+              "sprites"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "graduation",
+                  "cat"
+                ]
+              },
+              "taps": {
+                "type": "integer",
+                "minimum": 2
+              },
+              "maxGapSec": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "soundKey": {
+                "type": "string"
+              },
+              "sprites": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 4,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "assetKey",
+                    "rect"
+                  ],
+                  "properties": {
+                    "assetKey": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "rect": {
+                      "type": "array",
+                      "minItems": 4,
+                      "maxItems": 4,
+                      "items": {
+                        "type": "number"
+                      }
+                    },
+                    "angleDeg": {
+                      "type": "number"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "additionalProperties": false
+      }
     }
   },
   "definitions": {
@@ -604,6 +713,11 @@
         "rightBottomSlot": {
           "type": "integer",
           "minimum": 0
+        },
+        "pickupGroup": {
+          "type": "string",
+          "minLength": 1,
+          "description": "不同场景中同一物件的拾取完成组。"
         }
       }
     }

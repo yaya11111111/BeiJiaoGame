@@ -425,7 +425,7 @@ export class LevelRuntime {
   private discoverEgg(nodeId: string): void {
     const egg = this.eggByNode.get(nodeId);
     // triggerItem / knock 的彩蛋走各自专用路径，正常点击不算发现
-    if (!egg || egg.triggerItem || egg.knock) return;
+    if (!egg || egg.triggerItem || egg.knock || egg.tapAnimation) return;
     if (egg.door) {
       this.resolveDoorEgg(egg, nodeId);
       return;
@@ -498,7 +498,9 @@ export class LevelRuntime {
   /** 界面数到阈值后主动把一枚彩蛋记为发现（GUIDE 窗户拉黑） */
   triggerEgg(nodeId: string): boolean {
     const egg = this.eggByNode.get(nodeId);
-    if (!egg || !this.canInteract() || this.activeEggs.has(egg.eggId)) return false;
+    const hotspot = this.index.nodes.get(nodeId)?.hotspot;
+    if (!egg || !hotspot || !this.canInteract() || !this.inCurrentScene(hotspot)
+      || this.index.nodes.get(nodeId)?.viewId !== this.currentView || this.activeEggs.has(egg.eggId)) return false;
     this.discoveredEggs.add(egg.eggId);
     this.emitEggFound(egg, nodeId);
     return true;
@@ -544,7 +546,14 @@ export class LevelRuntime {
     }
 
     // 只把 pickup / use 放进 consumed：inspect 放进去会让热点变灰、再也点不开
-    for (const nodeId of snapshot.doneHotspots ?? []) {
+    const oldBoardNodes: Record<string, string> = this.config.levelId === 'L06' ? {
+      hs_a_board_comic: 'hs_b_prep_comic', hs_a_board_site: 'hs_b_prep_site',
+      hs_a_board_recovery: 'hs_b_trial_recovery', hs_a_board_full: 'hs_b_trial_full',
+      hs_a_board_route: 'hs_b_removed_route', hs_a_board_station: 'hs_b_removed_station',
+      hs_a_draft: 'hs_b_draft', hs_a_fragment_02: 'hs_b_fragment_02', hs_a_card06: 'hs_b_card06',
+    } : {};
+    for (const savedNodeId of snapshot.doneHotspots ?? []) {
+      const nodeId = oldBoardNodes[savedNodeId] ?? savedNodeId;
       const hotspot = this.index.nodes.get(nodeId)?.hotspot;
       if (!hotspot) continue;
       if (hotspot.action === 'pickup' || hotspot.action === 'use') {
@@ -562,6 +571,14 @@ export class LevelRuntime {
         const noteItem = this.eggByNode.get(nodeId)?.door?.noteItem;
         if (noteItem) this.collectedItemIds.add(noteItem);
       }
+    }
+
+    // 旧机械楼已拉墙的存档已经开盖，迁移为 B 可进入的归档状态，避免重做工具链。
+    if (this.config.levelId === 'L06' && this.config.items?.archive_ready &&
+      (snapshot.doneHotspots ?? []).indexOf('hs_a_wall_open') !== -1 &&
+      (snapshot.inventory ?? []).indexOf('archive_ready') === -1) {
+      for (const id of ['archive_ready', 'archive_open']) if (!this.hasItem(id)) this.pushItem(id, 'hs_a_wall_open', false);
+      this.revealed.add('hs_b_archive');
     }
 
     // Older L10 saves kept the copper key even after reaching the power room.
@@ -632,7 +649,7 @@ export class LevelRuntime {
   /** 每次返回新对象，外部改了不影响内部 */
   getState(): LevelViewModel {
     return {
-      ...(this.train ? { train: this.train.getModel() } : {}),
+      ...(this.train ? { train: this.getTrainModel()! } : {}),
       levelId: this.config.levelId,
       chapterId: this.config.chapterId,
       title: this.config.title,
@@ -757,7 +774,7 @@ export class LevelRuntime {
           break;
         }
         case 'pickup': {
-          if (this.consumed.has(event.nodeId)) break;
+          if (this.isHotspotConsumed(event.nodeId)) break;
           const door = this.eggByNode.get(event.nodeId)?.door;
           for (const itemId of event.itemIds) {
             if ((door?.noteItem === itemId || /^route_fragment_[123]$/.test(itemId)) && this.hasItem(itemId)) continue;
@@ -768,7 +785,7 @@ export class LevelRuntime {
           break;
         }
         case 'use': {
-          if (this.consumed.has(event.nodeId)) break;
+          if (this.isHotspotConsumed(event.nodeId)) break;
           for (const itemId of event.consumed) this.removeItem(itemId);
           for (const itemId of event.produced) {
             if (/^route_fragment_[123]$/.test(itemId) && this.hasItem(itemId)) continue;
@@ -860,7 +877,7 @@ export class LevelRuntime {
     // 多场景视角里，别的场景的热点点不动 —— 和「不在当前视角」一样，视同不可见
     if (!this.inCurrentScene(hotspot)) return { ok: false, reason: 'not-visible' };
     if (hotspot.hiddenByDefault && !this.revealed.has(nodeId)) return { ok: false, reason: 'not-visible' };
-    if ((hotspot.action === 'pickup' || hotspot.action === 'use') && this.consumed.has(nodeId)) {
+    if ((hotspot.action === 'pickup' || hotspot.action === 'use') && this.isHotspotConsumed(nodeId)) {
       return { ok: false, reason: 'already-done' };
     }
     if (!this.hasAllRequired(hotspot)) {
@@ -981,8 +998,11 @@ export class LevelRuntime {
       this.emitSync({ type: 'pickup', nodeId, itemIds });
       this.emitter.emit('inventory:changed', { inventory: this.getInventory() });
     } else {
-      effect = { ok: true, effect: 'inspected', text: hotspot.text ?? null };
-      if (hotspot.text) this.showLine(hotspot.text);
+      const text = this.train && nodeId === 'hs_b_records'
+        ? this.train.getModel().logs.join('\n\n') || '尚未生成检测报告。'
+        : hotspot.text;
+      effect = { ok: true, effect: 'inspected', text: text ?? null };
+      if (text) this.showLine(text);
     }
 
     this.revealFrom(hotspot);
@@ -1169,7 +1189,7 @@ export class LevelRuntime {
     if (viewId !== this.currentView) return { ok: false, reason: 'not-usable' };
     if (!this.inCurrentScene(hotspot)) return { ok: false, reason: 'not-usable' };
     if (hotspot.action !== 'use') return { ok: false, reason: 'not-usable' };
-    if (this.consumed.has(nodeId)) return { ok: false, reason: 'already-done' };
+    if (this.isHotspotConsumed(nodeId)) return { ok: false, reason: 'already-done' };
 
     // 公开 use 方法可绕过 click 直接调用，因此此处仍需检查隐藏状态和前置道具。
     if (hotspot.hiddenByDefault && !this.revealed.has(nodeId)) {
@@ -1448,6 +1468,11 @@ export class LevelRuntime {
   /** 第七站的控制入口。B 侧只能查看检测记录，不能操作 A/C 或发车。 */
   commandTrain(command: TrainCommand): boolean {
     if (!this.train || !this.canInteract() || this.currentView !== 'A') return false;
+    if (command === 'toggleC' && !this.hasItem('c_shaft_installed')) {
+      this.showLine('C 道岔的操作杆不见了。');
+      this.emitState();
+      return false;
+    }
     const result = this.train.command(command);
     this.noteActivity();
     if (result.ok) this.lastLine = null;
@@ -1457,7 +1482,15 @@ export class LevelRuntime {
     return result.ok;
   }
 
-  getTrainModel(): TrainModel | null { return this.train?.getModel() ?? null; }
+  getTrainModel(): TrainModel | null {
+    if (!this.train) return null;
+    const model = this.train.getModel();
+    const shaftInstalled = this.hasItem('c_shaft_installed');
+    return { ...model, shaftInstalled,
+      operatorStatus: !shaftInstalled && model.phase === 'round2b' && !model.running
+        ? '列车停靠机械楼。C 道岔缺少操作杆。' : model.operatorStatus };
+
+  }
 
   /** 结算页的线索回顾，不含答案。 */
   /** No local rank/score calculation: accept only a valid server result for this successful run. */
@@ -1550,6 +1583,16 @@ export class LevelRuntime {
   }
 
   /** 跨视角的线索在这里被过滤掉，客户端无法获取另一视角的物件 */
+  private isHotspotConsumed(nodeId: string): boolean {
+    if (this.consumed.has(nodeId)) return true;
+    const group = this.index.nodes.get(nodeId)?.hotspot.pickupGroup;
+    if (!group) return false;
+    for (const [id, entry] of this.index.nodes) {
+      if (entry.hotspot.pickupGroup === group && this.consumed.has(id)) return true;
+    }
+    return false;
+  }
+
   private getVisibleHotspots(): HotspotRuntime[] {
     const hotspots: HotspotRuntime[] = [];
     const sceneId = this.scenes[this.currentView];
@@ -1565,10 +1608,10 @@ export class LevelRuntime {
         action: hotspot.action,
         enabled:
           this.hasAllRequired(hotspot) &&
-          !(hotspot.action !== 'submit' && this.consumed.has(hotspot.nodeId)),
+          !(hotspot.action !== 'submit' && this.isHotspotConsumed(hotspot.nodeId)),
         // 注意：答错惩罚**不**把 enabled 置 false。置了的话适配层就不会派发点击，
         // 保留点击响应，由 click 返回 'cooldown' 并提示剩余时间，避免操作无反馈。
-        done: this.consumed.has(hotspot.nodeId),
+        done: this.isHotspotConsumed(hotspot.nodeId),
       });
     }
     return hotspots;

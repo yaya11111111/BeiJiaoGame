@@ -1,3 +1,4 @@
+import { collectL06, installL07 } from './exploreL06';
 import { playL09 } from './playL09';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -1009,6 +1010,7 @@ describe('第 8 关现图接力', () => {
     expect(r.useChoice('hs_a_start_stand','蓝线：方形→圆形→三角').ok).toBe(true); go('main'); click('hs_a_route_entry'); expect(r.click('hs_a_start_stand')).toMatchObject({ok:false,reason:'already-done'}); go('main'); click('hs_a_square_entry'); expect(r.useChoice('hs_a_square_gate','右下').ok).toBe(true); go('main'); expect(r.useChoice('hs_a_round_gate','右下').ok).toBe(true);
     expect(r.click('hs_a_install_magnet').ok).toBe(false); click('hs_a_pickup_magnet'); expect(r.useItem('hs_a_install_magnet','magnet_blue').ok).toBe(true); go('main'); click('hs_a_triangle_entry');
     for(let n=1;n<=4;n++) click('hs_a_outer_'+n);
+    go('outer'); // 表现层显影结束后执行的场景推进
     expect(r.click('hs_a_pattern_finish').ok).toBe(false);
     r.switchView('B'); go('main'); click('hs_b_pattern_entry'); expect(r.useChoice('hs_a_triangle_gate','朝右').ok).toBe(true);
     r.switchView('A'); click('hs_a_pattern_finish'); go('main'); click('hs_a_scan'); expect(r.getCurrentScene()).toBe('scan'); expect(r.selectItem('baton_magnet')).toBe(true); click('hs_a_relay_slot');
@@ -1141,15 +1143,6 @@ describe('解锁链条（跨关的结构检查）', () => {
 });
 
 describe('第 6 关机械楼能通关', () => {
-  /** 桌面上的六块展板（开发卡 4.2） */
-  const BOARDS: [string, string][] = [
-    ['hs_a_board_comic', 'board_comic'],
-    ['hs_a_board_site', 'board_site'],
-    ['hs_a_board_route', 'board_route'],
-    ['hs_a_board_full', 'board_full'],
-    ['hs_a_board_recovery', 'board_recovery'],
-    ['hs_a_board_station', 'board_station'],
-  ];
   /** 开发卡的答案：上排漫画 / 站点 / 线路，下排总展 / 回收 / 分站（不是时间顺序） */
   const LAYOUT: [string, string][] = [
     ['hs_a_slot_tl', 'board_comic'],
@@ -1160,12 +1153,7 @@ describe('第 6 关机械楼能通关', () => {
     ['hs_a_slot_br', 'board_station'],
   ];
 
-  function pickUpAll(runtime: LevelRuntime) {
-    for (const [nodeId, itemId] of BOARDS) {
-      expect(runtime.click(nodeId).ok, `${nodeId} 应该能拾取`).toBe(true);
-      expect(runtime.getInventory().some((item) => item.itemId === itemId)).toBe(true);
-    }
-  }
+  const pickUpAll = collectL06;
 
   it('拾取六块展板、放回 2×3 展墙、拉开墙拿到卡 06 通关', () => {
     const runtime = new LevelRuntime(loadShipped('level.06.json'), { mode: 'solo' });
@@ -1184,13 +1172,18 @@ describe('第 6 关机械楼能通关', () => {
     expect(runtime.click('hs_a_wall').ok).toBe(true);
     expect(runtime.getCurrentScene()).toBe('placed');
     expect(runtime.click('hs_a_wall_open').ok).toBe(true);
+    expect(runtime.getCurrentScene()).toBe('hatch_closed');
+    runtime.switchView('B');
+    expect(runtime.click('hs_b_archive').ok).toBe(true);
+    runtime.selectItem(null); runtime.selectItem('screwdriver');
+    expect(runtime.click('hs_b_hatch').ok).toBe(true);
     expect(runtime.getCurrentScene()).toBe('open');
 
-    expect(runtime.click('hs_a_draft').ok).toBe(true);
+    expect(runtime.click('hs_b_draft').ok).toBe(true);
     // 没拿残片之前卡 06 不给
-    expect(runtime.click('hs_a_card06')).toEqual({ ok: false, reason: 'missing-item', text: '先取出夹层里的线路图残片。' });
-    expect(runtime.click('hs_a_fragment_02').ok).toBe(true);
-    expect(runtime.click('hs_a_card06').ok).toBe(true);
+    expect(runtime.click('hs_b_card06')).toEqual({ ok: false, reason: 'missing-item', text: '先取出共同策展草稿和线路图残片。' });
+    expect(runtime.click('hs_b_fragment_02').ok).toBe(true);
+    expect(runtime.click('hs_b_card06').ok).toBe(true);
 
     expect(runtime.getStatus()).toBe('success');
     expect(runtime.getReview().collectedItems.map((item) => item.itemId)).toEqual(
@@ -1209,7 +1202,7 @@ describe('第 6 关机械楼能通关', () => {
     // 中间标记照样进 inventory（墙要按它判），但背包面板会滤掉 —— 玩家看不见「已就位」
     expect(inventory.filter((item) => item.itemId === 'placed_tl')[0].hidden).toBe(true);
     // 背包里只剩 5 块还没放上去的板
-    expect(inventory.filter((item) => !item.hidden).map((item) => item.itemId)).toHaveLength(5);
+    expect(inventory.filter((item) => !item.hidden && item.itemId.startsWith('board_')).map((item) => item.itemId)).toHaveLength(5);
   });
 
   it('挑错展板是软拒绝：不消耗、不扣次数、不锁，换对的还能放', () => {
@@ -1243,7 +1236,7 @@ describe('第 6 关机械楼能通关', () => {
 
   it('没到对应场景的热点是点不动的', () => {
     const runtime = new LevelRuntime(loadShipped('level.06.json'), { mode: 'solo' });
-    expect(runtime.click('hs_a_fragment_02')).toEqual({ ok: false, reason: 'not-visible' });
+    expect(runtime.click('hs_b_fragment_02')).toEqual({ ok: false, reason: 'not-visible' });
     expect(runtime.click('hs_a_wall_open')).toEqual({ ok: false, reason: 'not-visible' });
   });
 });
@@ -1259,6 +1252,8 @@ describe('第 7 关八教能通关', () => {
     runtime.tick(30);
     expect(runtime.getTrainModel()).toMatchObject({ phase: 'round2b', b: true, c: false, running: false });
     expect(runtime.commandTrain('run')).toBe(false);
+    expect(runtime.commandTrain('toggleC')).toBe(false);
+    installL07(runtime);
     runtime.commandTrain('toggleC');
     expect(runtime.commandTrain('formal')).toBe(false);
     runtime.commandTrain('run');
@@ -1269,7 +1264,7 @@ describe('第 7 关八教能通关', () => {
     runtime.tick(30);
     expect(runtime.getStatus()).toBe('success');
     expect(runtime.getReview().nextLevelId).toBe('L08');
-    expect(runtime.getReview().collectedItems.map(item => item.itemId)).toEqual(['card_07', 'route_fragment_3']);
+    expect(runtime.getReview().collectedItems.map(item => item.itemId)).toEqual(['c_shaft', 'card_07', 'route_fragment_3']);
   });
 });
 

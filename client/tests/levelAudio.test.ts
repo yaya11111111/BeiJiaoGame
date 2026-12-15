@@ -118,3 +118,11 @@ it('自然结束和定时结束都到达时，旧声音的回调不会误停下�
  expect(h.sources[0].play).toHaveBeenCalledTimes(2);const stops=h.sources[0].stop.mock.calls.length;oldEnded();
  expect(h.sources[0].stop).toHaveBeenCalledTimes(stops);expect(h.sources[0].playing).toBe(true);h.audio.dispose();
 });
+
+it('猫叫使用专属通道，停止彩蛋不打断主线，关闭音效和切后台时不补播',async()=>{
+ const h=harness();const ready=h.audio.prepare('C10');h.pending[0].done(null,new h.AudioClip());await ready;
+ h.audio.playEgg('C10');expect(h.sources[4].play).toHaveBeenCalledOnce();expect(h.sources[0].play).not.toHaveBeenCalled();
+ h.audio.stopEgg();expect(h.sources[4].playing).toBe(false);expect(h.sources[0].stop).not.toHaveBeenCalled();
+ h.setEnabled(false);h.audio.playEgg('C10');expect(h.sources[4].play).toHaveBeenCalledOnce();h.setEnabled(true);
+ h.handlers.get('hide')!();h.audio.playEgg('C10');expect(h.sources[4].play).toHaveBeenCalledOnce();h.audio.dispose();
+});

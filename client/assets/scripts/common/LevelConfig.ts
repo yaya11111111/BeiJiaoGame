@@ -151,6 +151,10 @@ function parseHotspot(levelId: string, raw: unknown, where: string, seenNodeIds:
   if (raw.placeholderLabel !== undefined) {
     hotspot.placeholderLabel = requireString(levelId, raw, 'placeholderLabel', where);
   }
+  if (raw.pickupGroup !== undefined) {
+    if (raw.action !== 'pickup') throw new LevelConfigError(levelId, `${where}.pickupGroup 只能用于 pickup`);
+    hotspot.pickupGroup = requireString(levelId, raw, 'pickupGroup', where);
+  }
   if (raw.itemId !== undefined) hotspot.itemId = requireItemIds(levelId, raw, 'itemId', where);
   if (raw.text !== undefined) hotspot.text = requireString(levelId, raw, 'text', where);
   if (raw.requiresItem !== undefined) hotspot.requiresItem = requireItemIds(levelId, raw, 'requiresItem', where);
@@ -1020,6 +1024,28 @@ export function parseLevelConfig(raw: unknown, fallbackId = '<未知关卡>'): L
       if (entry.once !== undefined) egg.once = requireBoolean(levelId, entry, 'once', where);
       if (entry.triggerItem !== undefined) {
         egg.triggerItem = requireString(levelId, entry, 'triggerItem', where);
+      }
+      if (entry.tapAnimation !== undefined) {
+        const raw = entry.tapAnimation;
+        const at = `${where}.tapAnimation`;
+        if (!isPlainObject(raw) || (raw.kind !== 'graduation' && raw.kind !== 'cat')) throw new LevelConfigError(levelId, `${at}.kind 必须是 graduation 或 cat`);
+        if (typeof raw.taps !== 'number' || !Number.isInteger(raw.taps) || raw.taps < 2) throw new LevelConfigError(levelId, `${at}.taps 必须是至少 2 的整数`);
+        if (typeof raw.maxGapSec !== 'number' || !Number.isFinite(raw.maxGapSec) || raw.maxGapSec <= 0) throw new LevelConfigError(levelId, `${at}.maxGapSec 必须大于 0`);
+        const sprites = raw.sprites;
+        if (!Array.isArray(sprites) || sprites.length !== (raw.kind === 'cat' ? 2 : 4)) throw new LevelConfigError(levelId, `${at}.sprites 数量不匹配`);
+        egg.tapAnimation = { kind: raw.kind, taps: raw.taps, maxGapSec: raw.maxGapSec,
+          sprites: sprites.map((sprite, i) => {
+            if (!isPlainObject(sprite)) throw new LevelConfigError(levelId, `${at}.sprites[${i}] 必须是对象`);
+            const parsed: {assetKey: string; rect: [number, number, number, number]; angleDeg?: number} = {
+              assetKey: requireString(levelId, sprite, 'assetKey', at), rect: parseRect(levelId, sprite.rect, `${at}.sprites[${i}].rect`, false),
+            };
+            if (sprite.angleDeg !== undefined) {
+              if (typeof sprite.angleDeg !== 'number' || !Number.isFinite(sprite.angleDeg)) throw new LevelConfigError(levelId, `${at}.angleDeg 必须是有限数字`);
+              parsed.angleDeg = sprite.angleDeg;
+            }
+            return parsed;
+          }) };
+        if (raw.soundKey !== undefined) egg.tapAnimation.soundKey = requireString(levelId, raw, 'soundKey', at);
       }
       if (entry.knock !== undefined) {
         if (!isPlainObject(entry.knock)) {

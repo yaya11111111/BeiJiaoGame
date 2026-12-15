@@ -123,7 +123,9 @@
           "successText": "接力棒修好了，棒底队伍编号为06。",
           "buttonLabel": "组装接力棒",
           "requireText": "需要先拿齐棒身和端帽：分别点击左侧长杆、右侧短圆筒。",
-          "gotoScene": "main"
+          "gotoScene": "main",
+          "detailKey": "details/L08_A_baton_assembled",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_route_entry",
@@ -169,7 +171,9 @@
           "consumes": [
             "baton"
           ],
-          "requireText": "等待另一端查阅06队活动记录。"
+          "requireText": "等待另一端查阅06队活动记录。",
+          "detailKey": "details/L08_A_baton_route_state",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_square_entry",
@@ -216,7 +220,9 @@
           "successText": "中环记录方向：右下。",
           "consumes": [
             "baton_route"
-          ]
+          ],
+          "detailKey": "details/L08_A_baton_direction_state",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_round_gate",
@@ -290,7 +296,9 @@
           "buttonLabel": "安装磁片",
           "prompt": "从背包选中蓝色磁片，再点击“安装磁片”。",
           "requireText": "先取出右下格里的蓝色磁片，再从背包选中它，点击“安装磁片”。",
-          "rejectText": "这里需要安装蓝色磁片。"
+          "rejectText": "这里需要安装蓝色磁片。",
+          "detailKey": "details/L08_A_baton_magnet_state",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_triangle_entry",
@@ -406,9 +414,10 @@
               535,
               400,
               140
-            ]
+            ],
+            "gotoSceneAfter": "outer",
+            "fadeSec": 0.5
           },
-          "gotoScene": "outer",
           "revealsNode": "hs_a_triangle_reopen"
         },
         {
@@ -501,6 +510,19 @@
           "action": "goto",
           "gotoScene": "outer",
           "hiddenByDefault": true
+        },
+        {
+          "nodeId": "hs_a_stands_egg",
+          "scene": "main",
+          "rect": [
+            60,
+            335,
+            340,
+            130
+          ],
+          "action": "inspect",
+          "placeholderLabel": "想象中的满场掌声",
+          "text": "海海：今天的看台一个观众都没有。\n小明：那掌声先记在想象里。\n海海：好，满场掌声，零人围观！"
         }
       ]
     },
@@ -659,7 +681,8 @@
           "acceptedItems": [
             "e_baton"
           ],
-          "prompt": "先在背包选中电子接力棒，再放入终点展示柜。"
+          "prompt": "先在背包选中电子接力棒，再放入终点展示柜。",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_b_records_reopen",
@@ -896,5 +919,14 @@
     "front": "details/L08_card_2",
     "back": "details/L08_card_1",
     "holdSec": 1.2
-  }
+  },
+  "eggs": [
+    {
+      "eggId": "L08_egg_empty_stands",
+      "title": "想象中的满场掌声",
+      "nodeId": "hs_a_stands_egg",
+      "viewId": "A",
+      "once": true
+    }
+  ]
 }

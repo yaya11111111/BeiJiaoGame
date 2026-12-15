@@ -1,3 +1,4 @@
+import { installL07 } from './exploreL06';
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { parseLevelConfig } from '../assets/scripts/common/LevelConfig';
@@ -157,13 +158,15 @@ describe('列车接入关卡、存档和双人同步', () => {
     expect(b.getTrainModel()).toMatchObject({ phase: 'round2b', c: false, b: true });
     const stale = events[0]; b.applyRemote(stale);
     expect(b.getTrainModel()?.phase).toBe('round2b');
+    b.on('sync:out', event => a.applyRemote(event));
+    installL07(b);
     a.commandTrain('toggleC'); a.commandTrain('run'); a.tick(30);
     a.commandTrain('formal'); a.commandTrain('run'); a.tick(30);
     expect(a.getStatus()).toBe('success'); expect(b.getStatus()).toBe('success');
-    expect(b.getInventory().map(item => item.itemId)).toEqual(['card_07', 'route_fragment_3']);
+    expect(b.getInventory().filter(item => !item.hidden).map(item => item.itemId)).toEqual(['card_07', 'route_fragment_3']);
     expect(events.filter(e => e.type === 'result')).toHaveLength(1);
     for (const event of events) b.applyRemote(event);
-    expect(b.getInventory()).toHaveLength(2);
+    expect(b.getInventory().filter(item => !item.hidden)).toHaveLength(2);
   });
   it('切换到维护手册不会停止单人列车，也不能在 B 侧操作道岔', () => {
     const runtime = new LevelRuntime(config, { mode: 'solo' });

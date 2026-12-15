@@ -22,6 +22,7 @@ export class DetailPopupView {
   /** 请求版本号，关闭或重新打开时递增，避免过期图片覆盖当前内容。 */
   private requestId = 0;
   private image: Node | null = null;
+  private upgradeSweep: Node | null = null;
 
   constructor(parent: Node, private readonly loadFrame: FrameLoader) {
     this.node = uiNode('detailPopup', parent, 10, 10, 0.5, 0.5);
@@ -49,7 +50,7 @@ export class DetailPopupView {
         );
         return;
       }
-      this.render(frame, animation, crop, onShown);
+      this.render(frame, animation, crop, onShown, !!animation && /^details\/L08_A_baton_(assembled|route_state|direction_state|magnet_state)$/.test(assetKey));
     });
   }
 
@@ -60,12 +61,17 @@ export class DetailPopupView {
       const opacity = this.image.getComponent(UIOpacity);
       if (opacity) Tween.stopAllByTarget(opacity);
     }
+    if (this.upgradeSweep?.isValid) {
+      Tween.stopAllByTarget(this.upgradeSweep);
+      this.upgradeSweep.removeFromParent(); this.upgradeSweep.destroy();
+    }
+    this.upgradeSweep = null;
     this.image = null;
     if (this.node.isValid) this.node.active = false;
     if (this.body.isValid) clearChildren(this.body);
   }
 
-  private render(frame: SpriteFrame, animation?: DetailAnimation, crop?: [number, number, number, number], onShown?:()=>void): void {
+  private render(frame: SpriteFrame, animation?: DetailAnimation, crop?: [number, number, number, number], onShown?:()=>void, upgrading = false): void {
     const screen = view.getVisibleSize();
     // 先抬到最上层：HUD、数字键盘、道具面板都是 this.node 的兄弟节点，
     // 弹窗是模态的，必须在它们上面（退出按钮在桥接层，那个另说）
@@ -124,7 +130,7 @@ export class DetailPopupView {
       const startScale = rising ? 0.97 : zooming ? 0.72 : 0.92;
       holder.setScale(startScale, startScale, 1);
       holder.setPosition(0, rising ? -16 : 0, 0);
-      const duration = rising ? 0.3 : 0.25;
+      const duration = upgrading ? 0.55 : rising ? 0.3 : 0.25;
       if (zooming) {
         // 先快速显出书脊，再用足够可见的幅度放大，末尾轻微回落。
         tween(holder).to(0.38, { scale: new Vec3(1.04, 1.04, 1) }, { easing: 'quadOut' })
@@ -135,6 +141,22 @@ export class DetailPopupView {
       const request=this.requestId;
       tween(opacity).to(zooming ? 0.18 : duration, { opacity: 255 }, { easing: 'quadOut' })
         .call(()=>{if(this.requestId===request&&this.node.active&&holder.isValid)onShown?.();}).start();
+      if (upgrading) {
+        // 升级反馈绘制在特写图自身之上，不在被弹图遮住的场景底层播放。
+        if (!holder.getComponent(Mask)) holder.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
+        const bandW = Math.max(28, content.w * 0.07);
+        const sweep = uiNode('upgradeSweep', holder, bandW, content.h, 0.5, 0.5);
+        this.upgradeSweep = sweep;
+        const shine = sweep.addComponent(Graphics);
+        shine.fillColor = new Color(178, 236, 255, 75);
+        shine.rect(-bandW / 2, -content.h / 2, bandW, content.h); shine.fill();
+        sweep.setPosition(-content.w / 2 - bandW, 0);
+        tween(sweep).delay(0.15).to(0.75, { position: new Vec3(content.w / 2 + bandW, 0, 0) }, { easing: 'quadInOut' })
+          .call(() => {
+            if (this.upgradeSweep === sweep) this.upgradeSweep = null;
+            if (sweep.isValid) { sweep.removeFromParent(); sweep.destroy(); }
+          }).start();
+      }
     }else onShown?.();
   }
 

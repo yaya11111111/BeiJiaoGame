@@ -16,6 +16,7 @@ export class LevelAudioView {
  private train:AudioSource;
  private impact:AudioSource;
  private obtain:AudioSource;
+ private egg:AudioSource|null=null;
  private systemSounds=new Map<string,AudioSource>();
  private hide=()=>{this.hidden=true;this.cancel();};
  private show=()=>{this.hidden=false;this.syncTrain();};
@@ -48,6 +49,13 @@ export class LevelAudioView {
    source.playOnAwake=false;source.volume=0.6;source.clip=clip;this.systemSounds.set(key,source);
   }
  });}
+ /** 猫叫不排队，也不抢占主线操作声；离场只停止这个专属通道。 */
+ playEgg(key:string):void {
+  const clip=this.clips.get(key);if(!clip||!this.allowed())return;
+  if(!this.egg){const node=new Node('egg-audio');this.host.addChild(node);this.egg=node.addComponent(AudioSource);this.egg.playOnAwake=false;this.egg.volume=0.6;}
+  this.egg.stop();this.egg.clip=clip;this.egg.loop=false;this.egg.play();
+ }
+ stopEgg():void {this.egg?.stop();}
  /** 动画落点使用独立通道，不排在获得物品等音效后面。 */
  playImpact(key:string):void {
   const clip=this.clips.get(key);if(!clip||!this.allowed())return;
@@ -116,7 +124,7 @@ export class LevelAudioView {
  cancel():void {
   this.epoch++;this.queue=[];this.busy=false;this.clearEffectListeners();this.clearEffectListeners=()=>{};
   if(this.timer!==null)clearTimeout(this.timer);this.timer=null;
-  this.effects.stop();this.train.stop();this.impact.stop();this.obtain.stop();this.systemSounds.forEach(source=>source.stop());
+  this.stopEgg();this.effects.stop();this.train.stop();this.impact.stop();this.obtain.stop();this.systemSounds.forEach(source=>source.stop());
  }
  dispose():void {
   this.disposed=true;this.cancel();game.off(Game.EVENT_HIDE,this.hide);game.off(Game.EVENT_SHOW,this.show);

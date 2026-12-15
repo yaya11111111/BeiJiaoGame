@@ -153,9 +153,9 @@ export class InventoryPanelView {
 
     this.rebuildSlots(visible, selectedItemId, innerW);
 
-    // 说明行只有一句：没选中是「空的」，选中了是那件东西的名字（有说明就补一行）
+    // 背包只显示物品名；用途和解法不放进窄栏。
     const selected = visible.filter((item) => item.itemId === selectedItemId)[0];
-    this.desc.string = selected ? selected.desc ?? selected.name : visible.length ? '' : '空的';
+    this.desc.string = selected ? selected.name : visible.length ? '' : '空的';
     this.desc.node.setPosition(0, -panelH / 2 + PAD + DESC_H / 2, 0);
 
     // Selection also refreshes the grid; keep the item under the player's finger.
