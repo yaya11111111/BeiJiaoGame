@@ -13,6 +13,7 @@ export interface TrainSnapshot {
   running: boolean;
 }
 export interface TrainModel extends TrainSnapshot {
+  shaftInstalled?: boolean;
   point: readonly [number, number];
   angle: number;
   passed: string[];

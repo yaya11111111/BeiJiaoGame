@@ -1,6 +1,6 @@
 {
-  "_note": "第六站机械楼校史主题区。按《第六关 L06 开发卡》接入：A 三张背景状态（空槽 → 归位 → 展墙打开），六块展板先拾取再放进 2×3 展墙；B 双终端分别给共同策展草稿背面和三色线路图例。",
-  "_flow": "A 在桌面拾取六块展板 → 切到 B 看电子资料索引和线路图例 → 回 A 把六块板放进 2×3 展墙（每格只认边缘线路能接上的那块）→ 全部归位后拉开策展墙 → 墙后档案层取共同策展草稿、线路图残片②和卡 06《校园时光》。",
+  "_note": "B 探索两间教室收集六板与可重复使用的螺丝刀；A 拼墙拉框，B 开盖取档案领卡。拆前拆后散板共用 pickupGroup。",
+  "_flow": "从主厅走廊探索找回六板和工具，再拼接回顾墙，打开检修盖取得档案。",
   "_designNote": "开发卡说展板“可以取下、旋转、翻面”，现有引擎没有旋转/翻面手势（见《谜题模板v1》第七节）。这里把朝向吸收进“哪块板放进哪一格”：每个槽位只接受正确的那块板，挑错是软拒绝、不消耗、不扣次数，所以不会死局。",
   "_designNote2": "设计稿的陷阱“按时间从左到右摆成①→⑥”保留了：下排正确的顺序是总展试摆 / 回收测试 / 分站试摆，不是按时间排。",
   "_designNote3": "展板先拾取再放入（用 acceptedItems 走背包），不是开发卡里“点槽位弹选项”的简化版 —— 这样“先拿板”这一步是硬性的，玩家必须先在桌上把六块板收进背包。",
@@ -25,6 +25,13 @@
         },
         "open": {
           "assetKey": "bg/L06_A_scene_open"
+        },
+        "hatch_closed": {
+          "assetKey": "bg/L06_A_scene_hatch_closed",
+          "redirectWhen": {
+            "itemId": "archive_open",
+            "sceneId": "open"
+          }
         }
       },
       "initialScene": "wall",
@@ -33,10 +40,10 @@
           "nodeId": "hs_a_wall",
           "placeholderLabel": "策展墙顶部横牌",
           "rect": [
-            570,
-            200,
-            620,
-            75
+            580,
+            202,
+            480,
+            76
           ],
           "scene": "wall",
           "action": "use",
@@ -50,106 +57,16 @@
           ],
           "requireText": "先把六块展板放进对应的槽位。",
           "gotoScene": "placed",
-          "successText": "六块展板已归位，卡扣打开了。\n再点墙顶的横牌，拉开展墙。"
-        },
-        {
-          "nodeId": "hs_a_board_recovery",
-          "placeholderLabel": "回收测试展板",
-          "rect": [
-            350,
-            681,
-            338,
-            116
-          ],
-          "scene": "wall",
-          "action": "pickup",
-          "itemId": "board_recovery",
-          "detailKey": "details/L06_board_05_recovery_test",
-          "text": "“回收测试”展板\n两人收回各站的漫画卡，清点整理。"
-        },
-        {
-          "nodeId": "hs_a_board_comic",
-          "placeholderLabel": "漫画初稿展板",
-          "rect": [
-            691,
-            681,
-            343,
-            117
-          ],
-          "scene": "wall",
-          "action": "pickup",
-          "itemId": "board_comic",
-          "detailKey": "details/L06_board_01_comic",
-          "text": "“漫画初稿”展板\n海海最早画的校园漫画，右侧有红色连线。"
-        },
-        {
-          "nodeId": "hs_a_board_station",
-          "placeholderLabel": "分站试摆展板",
-          "rect": [
-            1035,
-            681,
-            425,
-            117
-          ],
-          "scene": "wall",
-          "action": "pickup",
-          "itemId": "board_station",
-          "detailKey": "details/L06_board_06_station_trial",
-          "text": "“分站试摆”展板\n两人在不同站点试摆展品。"
-        },
-        {
-          "nodeId": "hs_a_board_route",
-          "placeholderLabel": "线路草图展板",
-          "rect": [
-            250,
-            795,
-            438,
-            146
-          ],
-          "scene": "wall",
-          "action": "pickup",
-          "itemId": "board_route",
-          "detailKey": "details/L06_board_03_route_sketch",
-          "text": "“线路草图”展板\n小明绘制连接各站的路线。"
-        },
-        {
-          "nodeId": "hs_a_board_full",
-          "placeholderLabel": "总展试摆展板",
-          "rect": [
-            689,
-            795,
-            366,
-            146
-          ],
-          "scene": "wall",
-          "action": "pickup",
-          "itemId": "board_full",
-          "detailKey": "details/L06_board_04_full_exhibition_trial",
-          "text": "“总展试摆”展板\n十张漫画卡集中摆上了主展板。"
-        },
-        {
-          "nodeId": "hs_a_board_site",
-          "placeholderLabel": "站点选择展板",
-          "rect": [
-            1054,
-            795,
-            408,
-            146
-          ],
-          "scene": "wall",
-          "action": "pickup",
-          "itemId": "board_site",
-          "detailKey": "details/L06_board_02_site_selection",
-          "text": "“站点选择”展板\n两人把漫画对应到校园里的不同地点。"
+          "successText": "六块展板连成完整的回顾墙，顶部的卡扣松开了。"
         },
         {
           "nodeId": "hs_a_slot_tl",
           "placeholderLabel": "上排左槽",
           "rect": [
-            456,
-            296,
-            215,
-            85
+            454,
+            292,
+            218,
+            92
           ],
           "scene": "wall",
           "action": "use",
@@ -165,10 +82,10 @@
             "mode": "sprite",
             "fit": "stretch",
             "rect": [
-              456,
-              296,
-              215,
-              85
+              454,
+              292,
+              218,
+              92
             ],
             "fadeSec": 0.3
           },
@@ -180,10 +97,10 @@
           "nodeId": "hs_a_slot_tm",
           "placeholderLabel": "上排中槽",
           "rect": [
-            711,
-            296,
-            206,
-            85
+            708,
+            292,
+            212,
+            92
           ],
           "scene": "wall",
           "action": "use",
@@ -199,10 +116,10 @@
             "mode": "sprite",
             "fit": "stretch",
             "rect": [
-              711,
-              296,
-              206,
-              85
+              708,
+              292,
+              212,
+              92
             ],
             "fadeSec": 0.3
           },
@@ -214,10 +131,10 @@
           "nodeId": "hs_a_slot_tr",
           "placeholderLabel": "上排右槽",
           "rect": [
-            957,
-            296,
-            212,
-            85
+            954,
+            292,
+            216,
+            92
           ],
           "scene": "wall",
           "action": "use",
@@ -233,10 +150,10 @@
             "mode": "sprite",
             "fit": "stretch",
             "rect": [
-              957,
-              296,
-              212,
-              85
+              954,
+              292,
+              216,
+              92
             ],
             "fadeSec": 0.3
           },
@@ -248,10 +165,10 @@
           "nodeId": "hs_a_slot_bl",
           "placeholderLabel": "下排左槽",
           "rect": [
-            456,
-            402,
-            215,
-            86
+            454,
+            398,
+            218,
+            92
           ],
           "scene": "wall",
           "action": "use",
@@ -267,10 +184,10 @@
             "mode": "sprite",
             "fit": "stretch",
             "rect": [
-              456,
-              402,
-              215,
-              86
+              454,
+              398,
+              218,
+              92
             ],
             "fadeSec": 0.3
           },
@@ -282,10 +199,10 @@
           "nodeId": "hs_a_slot_bm",
           "placeholderLabel": "下排中槽",
           "rect": [
-            711,
-            402,
-            206,
-            86
+            708,
+            398,
+            212,
+            92
           ],
           "scene": "wall",
           "action": "use",
@@ -301,10 +218,10 @@
             "mode": "sprite",
             "fit": "stretch",
             "rect": [
-              711,
-              402,
-              206,
-              86
+              708,
+              398,
+              212,
+              92
             ],
             "fadeSec": 0.3
           },
@@ -316,10 +233,10 @@
           "nodeId": "hs_a_slot_br",
           "placeholderLabel": "下排右槽",
           "rect": [
-            957,
-            402,
-            212,
-            86
+            954,
+            398,
+            216,
+            92
           ],
           "scene": "wall",
           "action": "use",
@@ -335,10 +252,10 @@
             "mode": "sprite",
             "fit": "stretch",
             "rect": [
-              957,
-              402,
-              212,
-              86
+              954,
+              398,
+              216,
+              92
             ],
             "fadeSec": 0.3
           },
@@ -373,63 +290,41 @@
             "placed_bm",
             "placed_br"
           ],
-          "gotoScene": "open",
-          "successText": "展墙打开了。\n查看夹层里的草稿、线路图残片和漫画卡。"
+          "gotoScene": "hatch_closed",
+          "successText": "墙框抬起，下方露出了一块木盖。",
+          "produces": "archive_ready",
+          "revealsNode": "hs_b_archive"
         },
         {
-          "nodeId": "hs_a_draft",
-          "placeholderLabel": "共同策展草稿",
+          "nodeId": "hs_a_hatch_info",
+          "scene": "hatch_closed",
+          "rect": [
+            598,
+            714,
+            465,
+            86
+          ],
+          "action": "inspect",
+          "placeholderLabel": "档案检修盖",
+          "text": "木盖的四角被螺丝固定着，徒手打不开。"
+        },
+        {
+          "nodeId": "hs_a_open_info",
+          "scene": "open",
           "rect": [
             418,
             413,
-            278,
+            749,
             178
           ],
-          "scene": "open",
-          "action": "pickup",
-          "itemId": "curation_draft",
-          "detailKey": "details/L06_curation_draft_front",
-          "text": "共同策展草稿\n正面的箭头指向写着“海海”的留白处。\nB 侧的电子资料索引里有背面备注。"
-        },
-        {
-          "nodeId": "hs_a_fragment_02",
-          "placeholderLabel": "线路图残片②",
-          "rect": [
-            724,
-            421,
-            212,
-            168
-          ],
-          "scene": "open",
-          "action": "pickup",
-          "itemId": "route_fragment_2",
-          "detailKey": "details/L06_route_fragment_02",
-          "text": "获得线路图残片②。\n可以和之前收集的残片对照。"
-        },
-        {
-          "nodeId": "hs_a_card06",
-          "placeholderLabel": "卡 06《校园时光》",
-          "rect": [
-            1001,
-            413,
-            166,
-            174
-          ],
-          "scene": "open",
-          "action": "use",
-          "requiresItem": [
-            "route_fragment_2"
-          ],
-          "requireText": "先取出夹层里的线路图残片。",
-          "produces": "card_06",
-          "completes": true,
-          "successText": "获得卡 06《校园时光》，背字是“站”。\n第六关完成。"
+          "action": "inspect",
+          "placeholderLabel": "策展档案",
+          "text": "盖板后放着一份草稿、一块线路残片和一张漫画卡。"
         }
       ]
     },
     "B": {
       "viewId": "B",
-      "assetKey": "bg/L06_B_scene",
       "hotspots": [
         {
           "nodeId": "hs_b_index",
@@ -442,7 +337,8 @@
           ],
           "action": "inspect",
           "detailKey": "details/L06_curation_draft_back",
-          "text": "旧设计备注\n“海海总觉得自己只是负责画画，但这条路线没有他就不完整。”"
+          "text": "旧设计备注\n“海海总觉得自己只是负责画画，但这条路线没有他就不完整。”",
+          "scene": "hall"
         },
         {
           "nodeId": "hs_b_legend",
@@ -455,34 +351,459 @@
           ],
           "action": "inspect",
           "detailKey": "bg/L06_B_legend",
-          "text": "红色实线：海海的漫画与叙事\n蓝色实线：小明的路线与设备\n黑色虚线：参观者的展览流程\n\n摆放展板时，让相邻边缘的线路接上。"
+          "text": "红色实线：海海的漫画与叙事\n蓝色实线：小明的路线与设备\n黑色虚线：参观者的展览流程\n\n摆放展板时，让相邻边缘的线路接上。",
+          "scene": "hall"
+        },
+        {
+          "nodeId": "hs_b_corridor",
+          "scene": "hall",
+          "rect": [
+            0,
+            349,
+            95,
+            343
+          ],
+          "action": "goto",
+          "gotoScene": "corridor",
+          "placeholderLabel": "左侧走廊"
+        },
+        {
+          "nodeId": "hs_b_archive",
+          "scene": "hall",
+          "rect": [
+            555,
+            790,
+            450,
+            80
+          ],
+          "action": "goto",
+          "gotoScene": "hatch_closed",
+          "placeholderLabel": "档案检修",
+          "buttonLabel": "档案检修",
+          "hiddenByDefault": true,
+          "requiresItem": "archive_ready"
+        },
+        {
+          "nodeId": "hs_b_corridor_prep",
+          "scene": "corridor",
+          "rect": [
+            538,
+            330,
+            186,
+            420
+          ],
+          "action": "goto",
+          "gotoScene": "prep",
+          "placeholderLabel": "布展准备室"
+        },
+        {
+          "nodeId": "hs_b_corridor_trial",
+          "scene": "corridor",
+          "rect": [
+            1204,
+            234,
+            212,
+            705
+          ],
+          "action": "goto",
+          "gotoScene": "trial",
+          "placeholderLabel": "旧试摆室"
+        },
+        {
+          "nodeId": "hs_b_prep_comic",
+          "placeholderLabel": "漫画初稿展板",
+          "rect": [
+            298,
+            355,
+            470,
+            320
+          ],
+          "scene": "prep",
+          "action": "pickup",
+          "itemId": "board_comic",
+          "detailKey": "details/L06_board_01_comic",
+          "text": "“漫画初稿”展板\n海海最早画的校园漫画，右侧有红色连线。",
+          "detailAnimation": "pop"
+        },
+        {
+          "nodeId": "hs_b_prep_site",
+          "placeholderLabel": "站点选择展板",
+          "rect": [
+            809,
+            355,
+            485,
+            320
+          ],
+          "scene": "prep",
+          "action": "pickup",
+          "itemId": "board_site",
+          "detailKey": "details/L06_board_02_site_selection",
+          "text": "“站点选择”展板\n两人把漫画对应到校园里的不同地点。",
+          "detailAnimation": "pop"
+        },
+        {
+          "nodeId": "hs_b_prep_drawer",
+          "scene": "prep",
+          "rect": [
+            518,
+            744,
+            600,
+            136
+          ],
+          "action": "goto",
+          "gotoScene": "drawer",
+          "placeholderLabel": "工具抽屉"
+        },
+        {
+          "nodeId": "hs_b_prep_exit",
+          "scene": "prep",
+          "rect": [
+            1305,
+            140,
+            148,
+            453
+          ],
+          "action": "goto",
+          "gotoScene": "corridor",
+          "placeholderLabel": "返回走廊"
+        },
+        {
+          "nodeId": "hs_b_take_screwdriver",
+          "scene": "drawer",
+          "rect": [
+            551,
+            423,
+            563,
+            145
+          ],
+          "action": "pickup",
+          "itemId": "screwdriver",
+          "placeholderLabel": "短柄螺丝刀",
+          "detailKey": "details/L06_B_screwdriver",
+          "detailAnimation": "pop",
+          "text": "一把螺丝刀。"
+        },
+        {
+          "nodeId": "hs_b_trial_recovery",
+          "placeholderLabel": "回收测试展板",
+          "rect": [
+            240,
+            574,
+            616,
+            265
+          ],
+          "scene": "trial",
+          "action": "pickup",
+          "itemId": "board_recovery",
+          "detailKey": "details/L06_board_05_recovery_test",
+          "text": "“回收测试”展板\n两人收回各站的漫画卡，清点整理。",
+          "detailAnimation": "pop",
+          "pickupGroup": "board_recovery"
+        },
+        {
+          "nodeId": "hs_b_trial_full",
+          "placeholderLabel": "总展试摆展板",
+          "rect": [
+            884,
+            574,
+            598,
+            265
+          ],
+          "scene": "trial",
+          "action": "pickup",
+          "itemId": "board_full",
+          "detailKey": "details/L06_board_04_full_exhibition_trial",
+          "text": "“总展试摆”展板\n十张漫画卡集中摆上了主展板。",
+          "detailAnimation": "pop",
+          "pickupGroup": "board_full"
+        },
+        {
+          "nodeId": "hs_b_trial_rack",
+          "scene": "trial",
+          "rect": [
+            421,
+            158,
+            947,
+            263
+          ],
+          "action": "goto",
+          "gotoScene": "trial_detail",
+          "placeholderLabel": "固定展板"
+        },
+        {
+          "nodeId": "hs_b_trial_exit",
+          "scene": "trial",
+          "rect": [
+            0,
+            4,
+            115,
+            931
+          ],
+          "action": "goto",
+          "gotoScene": "corridor",
+          "placeholderLabel": "返回走廊"
+        },
+        {
+          "nodeId": "hs_b_rack_unscrew",
+          "scene": "trial_detail",
+          "rect": [
+            75,
+            216,
+            1530,
+            490
+          ],
+          "action": "use",
+          "acceptedItems": [
+            "screwdriver"
+          ],
+          "produces": "rack_removed",
+          "gotoScene": "trial_removed",
+          "placeholderLabel": "拆卸固定展架",
+          "prompt": "展板被螺丝固定在架子上。",
+          "rejectText": "这个道具不能拆螺丝。",
+          "successText": "螺丝松开，两块展板从固定架上卸了下来。"
+        },
+        {
+          "nodeId": "hs_b_removed_route",
+          "placeholderLabel": "线路草图展板",
+          "rect": [
+            435,
+            340,
+            356,
+            228
+          ],
+          "scene": "trial_removed",
+          "action": "pickup",
+          "itemId": "board_route",
+          "detailKey": "details/L06_board_03_route_sketch",
+          "text": "“线路草图”展板\n小明绘制连接各站的路线。",
+          "detailAnimation": "pop"
+        },
+        {
+          "nodeId": "hs_b_removed_station",
+          "placeholderLabel": "分站试摆展板",
+          "rect": [
+            1040,
+            340,
+            366,
+            228
+          ],
+          "scene": "trial_removed",
+          "action": "pickup",
+          "itemId": "board_station",
+          "detailKey": "details/L06_board_06_station_trial",
+          "text": "“分站试摆”展板\n两人在不同站点试摆展品。",
+          "detailAnimation": "pop"
+        },
+        {
+          "nodeId": "hs_b_removed_recovery",
+          "placeholderLabel": "回收测试展板",
+          "rect": [
+            240,
+            574,
+            616,
+            265
+          ],
+          "scene": "trial_removed",
+          "action": "pickup",
+          "itemId": "board_recovery",
+          "detailKey": "details/L06_board_05_recovery_test",
+          "text": "“回收测试”展板\n两人收回各站的漫画卡，清点整理。",
+          "detailAnimation": "pop",
+          "pickupGroup": "board_recovery"
+        },
+        {
+          "nodeId": "hs_b_removed_full",
+          "placeholderLabel": "总展试摆展板",
+          "rect": [
+            884,
+            574,
+            598,
+            265
+          ],
+          "scene": "trial_removed",
+          "action": "pickup",
+          "itemId": "board_full",
+          "detailKey": "details/L06_board_04_full_exhibition_trial",
+          "text": "“总展试摆”展板\n十张漫画卡集中摆上了主展板。",
+          "detailAnimation": "pop",
+          "pickupGroup": "board_full"
+        },
+        {
+          "nodeId": "hs_b_removed_exit",
+          "scene": "trial_removed",
+          "rect": [
+            0,
+            4,
+            115,
+            931
+          ],
+          "action": "goto",
+          "gotoScene": "corridor",
+          "placeholderLabel": "返回走廊"
+        },
+        {
+          "nodeId": "hs_b_hatch",
+          "scene": "hatch_closed",
+          "rect": [
+            598,
+            714,
+            465,
+            86
+          ],
+          "action": "use",
+          "requiresItem": "archive_ready",
+          "acceptedItems": [
+            "screwdriver"
+          ],
+          "produces": "archive_open",
+          "gotoScene": "open",
+          "placeholderLabel": "档案检修盖",
+          "prompt": "木盖四角的螺丝锈住了。",
+          "rejectText": "这个道具不能打开检修盖。",
+          "successText": "木盖打开了。"
+        },
+        {
+          "nodeId": "hs_b_draft",
+          "placeholderLabel": "共同策展草稿",
+          "rect": [
+            418,
+            413,
+            278,
+            178
+          ],
+          "scene": "open",
+          "action": "pickup",
+          "itemId": "curation_draft",
+          "detailKey": "details/L06_curation_draft_front",
+          "text": "草稿背面的备注似乎保存在主厅的电子索引里。",
+          "detailAnimation": "pop"
+        },
+        {
+          "nodeId": "hs_b_fragment_02",
+          "placeholderLabel": "线路图残片②",
+          "rect": [
+            724,
+            421,
+            212,
+            168
+          ],
+          "scene": "open",
+          "action": "pickup",
+          "itemId": "route_fragment_2",
+          "detailKey": "details/L06_route_fragment_02",
+          "text": "获得线路图残片②。\n可以和之前收集的残片对照。",
+          "detailAnimation": "pop"
+        },
+        {
+          "nodeId": "hs_b_card06",
+          "placeholderLabel": "卡 06《校园时光》",
+          "rect": [
+            1001,
+            413,
+            166,
+            174
+          ],
+          "scene": "open",
+          "action": "use",
+          "requiresItem": [
+            "curation_draft",
+            "route_fragment_2"
+          ],
+          "requireText": "先取出共同策展草稿和线路图残片。",
+          "produces": "card_06",
+          "completes": true,
+          "successText": "获得卡 06《校园时光》，背字是“站”。\n第六关完成。"
+        },
+        {
+          "nodeId": "hs_b_train_egg",
+          "scene": "hall",
+          "rect": [
+            350,
+            638,
+            220,
+            58
+          ],
+          "action": "inspect",
+          "placeholderLabel": "展柜里的准点列车",
+          "text": "小轨：检测到一列从未迟到的列车。\n海海：因为它根本没出过展柜。\n小轨：准点记录，暂定满分！"
         }
-      ]
+      ],
+      "initialScene": "hall",
+      "scenes": {
+        "hall": {
+          "assetKey": "bg/L06_B_scene"
+        },
+        "corridor": {
+          "assetKey": "bg/L06_B_corridor",
+          "backScene": "hall"
+        },
+        "prep": {
+          "assetKey": "bg/L06_B_room_prep",
+          "backScene": "corridor"
+        },
+        "drawer": {
+          "assetKey": "details/L06_B_drawer_open",
+          "backScene": "prep"
+        },
+        "trial": {
+          "assetKey": "bg/L06_B_room_trial",
+          "backScene": "corridor",
+          "redirectWhen": {
+            "itemId": "rack_removed",
+            "sceneId": "trial_removed"
+          }
+        },
+        "trial_detail": {
+          "assetKey": "details/L06_B_room_trial_unified",
+          "backScene": "trial",
+          "redirectWhen": {
+            "itemId": "rack_removed",
+            "sceneId": "trial_removed"
+          }
+        },
+        "trial_removed": {
+          "assetKey": "bg/L06_B_room_trial_remove",
+          "backScene": "corridor"
+        },
+        "hatch_closed": {
+          "assetKey": "bg/L06_A_scene_hatch_closed",
+          "backScene": "hall",
+          "redirectWhen": {
+            "itemId": "archive_open",
+            "sceneId": "open"
+          }
+        },
+        "open": {
+          "assetKey": "bg/L06_A_scene_open",
+          "backScene": "hall"
+        }
+      }
     }
   },
   "items": {
     "board_comic": {
-      "name": "漫画初稿展板",
+      "name": "漫画初稿",
       "iconKey": "details/L06_board_01_comic"
     },
     "board_site": {
-      "name": "站点选择展板",
+      "name": "站点选择",
       "iconKey": "details/L06_board_02_site_selection"
     },
     "board_route": {
-      "name": "线路草图展板",
+      "name": "线路草图",
       "iconKey": "details/L06_board_03_route_sketch"
     },
     "board_full": {
-      "name": "总展试摆展板",
+      "name": "总展试摆",
       "iconKey": "details/L06_board_04_full_exhibition_trial"
     },
     "board_recovery": {
-      "name": "回收测试展板",
+      "name": "回收测试",
       "iconKey": "details/L06_board_05_recovery_test"
     },
     "board_station": {
-      "name": "分站试摆展板",
+      "name": "分站试摆",
       "iconKey": "details/L06_board_06_station_trial"
     },
     "placed_tl": {
@@ -521,12 +842,30 @@
     },
     "card_06": {
       "name": "漫画卡 06《校园时光》"
+    },
+    "screwdriver": {
+      "name": "螺丝刀",
+      "iconKey": "details/L06_B_screwdriver"
+    },
+    "rack_removed": {
+      "name": "展架已拆",
+      "hidden": true
+    },
+    "archive_ready": {
+      "name": "可检修",
+      "hidden": true
+    },
+    "archive_open": {
+      "name": "检修盖已打开",
+      "hidden": true
     }
   },
   "hints": [
-    "先看展板边缘的连线，不要按时间先后排列。",
-    "红线：海海的漫画与叙事\n蓝线：小明的路线与设备\n黑色虚线：参观者的展览流程\n\n让相邻展板的线路接上。",
-    "上排：漫画初稿、站点选择、线路草图\n下排：总展试摆、回收测试、分站试摆"
+    "主厅左侧的走廊通向两间布展教室。",
+    "试摆架上的两块板被螺丝固定着，准备室的抽屉也许值得看看。",
+    "沿展板边缘的连线寻找相邻关系，不必按事件发生的时间排列。",
+    "上排：漫画初稿、站点选择、线路草图；下排：总展试摆、回收测试、分站试摆。",
+    "墙框后露出的盖板上也有螺丝。"
   ],
   "rewards": {
     "progress": [
@@ -538,5 +877,15 @@
     "front": "details/L06_card_2",
     "back": "details/L06_card_1",
     "holdSec": 1.2
-  }
+  },
+  "openingText": "回顾墙上只剩六个空槽，桌面也空了。墙后的夹层仍被牢牢扣住。",
+  "eggs": [
+    {
+      "eggId": "L06_egg_model_train",
+      "title": "展柜里的准点列车",
+      "nodeId": "hs_b_train_egg",
+      "viewId": "B",
+      "once": true
+    }
+  ]
 }

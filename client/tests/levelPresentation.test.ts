@@ -1,3 +1,4 @@
+import { collectL06 } from './exploreL06';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fitContain, mapRectIntoBox } from '../assets/scripts/common/Coord';
 import { levelConfigPath, parseLevelConfig } from '../assets/scripts/common/LevelConfig';
 import { LevelRuntime } from '../assets/scripts/level/LevelRuntime';
+import * as eggTapAnimation from '../assets/scripts/level/EggTapAnimation';
 import * as trainLayout from '../assets/scripts/level/TrainLayout';
 import { trainRoutePoints } from '../assets/scripts/level/TrainRoute';
 import { TrainRuntime } from '../assets/scripts/level/TrainRuntime';
@@ -135,6 +137,8 @@ function harness(richTextAvailable = false) {
       if (id === './RoutePuzzleView') return { RoutePuzzleView: load('RoutePuzzleView') };
       if(id==='../common/RecentKeys')return recentKeys;
       if (id === '../common/DialoguePortrait') return dialoguePortrait;
+      if (id === './TapEggView') return { TapEggView: load('TapEggView') };
+      if (id === './EggTapAnimation') return eggTapAnimation;
       if (id === './TrainLayout') return trainLayout;
       if (id === './TrainRoute') return { trainRoutePoints };
       if (id === '../common/Coord') return { fitContain, mapRectIntoBox };
@@ -918,10 +922,9 @@ describe('显影动画与场景一致性', () => {
           expect(node.getComponent(h.Mask)).toBeNull();
         }
       };
+      collectL06(runtime);
       for (const slot of slots) {
         const board = slot.acceptedItems![0];
-        const pickup = config.views.A.hotspots.find(hotspot => hotspot.itemId === board)!;
-        expect(runtime.click(pickup.nodeId).ok).toBe(true);
         expect(runtime.useItem(slot.nodeId, board).ok).toBe(true);
       }
       assertPlacement(view);
@@ -1343,11 +1346,14 @@ describe('第八关接力棒局部特写', () => {
     expect(frame.originalSize).toEqual({ width:1672, height:941 });
     popup.close(); expect(popup.isOpen()).toBe(false);
   });
-  it('取得零件、组装和升级不会自动弹特写，背包图标仍保留', () => {
+  it('取得零件不弹特写，组装和三次升级弹出对应完成图', () => {
     const h = harness(); const config = configOf('08'); const runtime = new LevelRuntime(config, {mode:'solo'});
     const view = h.viewFor(runtime, config); const open = vi.fn(); view.detailPopup = {open};
     for (const id of ['hs_a_bench','hs_a_endcap','hs_a_assemble','hs_a_start_stand','hs_a_square_gate','hs_a_install_magnet']) view.openDetail(id);
-    expect(open).not.toHaveBeenCalled();
+    expect(open.mock.calls.map(call => call.slice(0, 2))).toEqual([
+      ['details/L08_A_baton_assembled','pop'], ['details/L08_A_baton_route_state','pop'],
+      ['details/L08_A_baton_direction_state','pop'], ['details/L08_A_baton_magnet_state','pop'],
+    ]);
     expect(config.items?.baton).toMatchObject({iconKey:'details/L08_A_baton_assembled'});
     expect(config.views.A.scenes?.assembled).toBeUndefined();
   });
@@ -1742,4 +1748,133 @@ it.each(['fronts-first','background-first','fallback-then-retry'])('第10关离�
  }
  view.onHotspotClick('hs_a_backs');view.onHotspotClick('hs_a_backs');
  for(const n of ids)expect(view.revealOverlayNodes.get(`hs_a_card_slot_${n}`).active).toBe(true);
+});
+
+describe('改造关卡的场景表现',()=>{
+  it('L07 的 B 侧使用普通多场景背景和热点，专用列车界面只供 A 操作',()=>{
+    const h=harness();const config=configOf('07');const runtime=new LevelRuntime(config,{mode:'solo',initialView:'B'});
+    const v=h.viewFor(runtime,config);v.bgNode=new h.Node('background');v.bgNode.addComponent(h.UITransform);v.bgSprite={spriteFrame:{}};
+    v.trainView={node:new h.Node('train')};v.touchBackdrop=vi.fn();v.layoutBackground=vi.fn();v.refreshHud=vi.fn();v.syncHotspots=vi.fn();v.syncEggOverlays=vi.fn();v.renderedSceneKey='B:general';
+    const loads:string[]=[];v.loadFrame=(key:string,done:any)=>{loads.push(key);done({originalSize:{width:1536,height:864}});};
+    v.renderView(runtime.getState());expect(loads).toEqual(['bg/L07_B_general']);expect(v.trainView.node.active).toBe(false);expect(v.bgNode.active).toBe(true);
+    runtime.click('hs_b_enter_train');v.renderedSceneKey='B:train1';v.renderView(runtime.getState());
+    expect(loads).toEqual(['bg/L07_B_general','bg/L07_B_train1']);expect(v.syncHotspots).toHaveBeenLastCalledWith(runtime.getState().hotspots);
+  });
+
+  it('成功高亮仅在对应场景播放，清场景时停止临时动画',()=>{
+    const h=harness();const config=configOf('09');const runtime=new LevelRuntime(config,{mode:'solo',restore:{inventory:['restored_task'],revealed:[],doneHotspots:[],wrongCount:0,stage:'',views:{A:'main',B:'receiver'}}});
+    const v=h.viewFor(runtime,config);v.boardLayer=new h.Node('board');
+    runtime.selectItem('restored_task');expect(runtime.click('hs_a_stamp').ok).toBe(true);
+    const node=v.revealOverlayNodes.get('feedback:hs_a_stamp');expect(node).toBeDefined();
+    v.clearRevealOverlays();expect(node.isValid).toBe(false);h.complete();expect(v.revealOverlayNodes.size).toBe(0);
+  });
+});
+
+describe('玩家反馈修订',()=>{
+  it('背包只显示短名称，不使用道具用途描述替代名称',()=>{
+    const h=harness();const Panel=h.load('InventoryPanelView');const panel=new Panel(new h.Node('root'),()=>{},()=>{});
+    panel.openPanel();panel.refresh([{itemId:'screwdriver',name:'螺丝刀',desc:'用于卸下展架及检修盖，可重复使用。',fromNodeId:'n'}],'screwdriver',400);
+    expect(panel.desc.string).toBe('螺丝刀');
+  });
+
+  it('维护手册固定在右侧第三个按钮位置，不与左下返回重叠',()=>{
+    const h=harness();const config=configOf('07');const runtime=new LevelRuntime(config,{mode:'solo',initialView:'B'});
+    runtime.goToScene('page1');const v=h.viewFor(runtime,config);v.boardLayer=new h.Node('board');v.paintHotspot=vi.fn();
+    v.createHotspotNode=()=>{const n=new h.Node('manual');n.addComponent(h.UITransform);v.boardLayer.addChild(n);return n;};
+    v.syncHotspots(runtime.getState().hotspots);
+    const node=v.hotspotNodes.get('hs_b_rules');expect(node.position.x).toBeGreaterThan(v.box.width/2);
+    expect(node.getComponent(h.UITransform).width).toBe(132);
+  });
+
+  it('取走操作杆后只显示空景，没有已取走按钮或自动说明弹窗',()=>{
+    const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo',initialView:'B'});
+    r.click('hs_b_enter_train');r.click('hs_b_next_carriage');r.click('hs_b_take_shaft');
+    expect(r.getState().hotspots).toEqual([]);expect(r.getState().lastLine).toBeNull();
+    expect(r.getInventory().find(i=>i.itemId==='c_shaft')?.name).toBe('操作杆');
+  });
+
+  it('短反馈与长文保持原固定对话框尺寸，轻点仍可关闭',()=>{
+    const h=harness();const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo'});const v=h.viewFor(r,config);
+    const rect=(name:string,w:number,height:number)=>{const n=new h.Node(name);n.addComponent(h.UITransform).setContentSize(w,height);return n;};
+    v.dialogNode=rect('dialog',720,196);v.dialogNode.addComponent(h.Graphics);v.dialogViewport=rect('viewport',680,156);v.dialogContent=rect('content',680,156);
+    v.lineLabel={string:'',fontSize:28,lineHeight:38};v.showLine('C 道岔的操作杆不见了。');
+    expect(v.dialogNode.getComponent(h.UITransform).height).toBe(196);
+    const say=vi.spyOn(r,'say');v.dialogDragY=100;v.dialogDragDistance=0;v.endDialogDrag({getUILocation:()=>({y:100})});expect(say).toHaveBeenCalledWith('');
+    v.showLine('维护记录。'.repeat(100));expect(v.dialogNode.getComponent(h.UITransform).height).toBe(196);
+  });
+
+  it('接力棒升级动画位于特写图片上层，关闭特写后停止光带动画',()=>{
+    const h=harness();const Popup=h.load('DetailPopupView');const popup=new Popup(new h.Node('root'),(_key:string,done:any)=>done({originalSize:{width:1672,height:941}}));
+    popup.open('details/L08_A_baton_route_state','pop');const sweep=popup.image.getChildByName('upgradeSweep');
+    expect(sweep).toBeDefined();const motion=h.animations.find(a=>a.target===sweep);expect(motion?.active).toBe(true);
+    popup.close();expect(motion?.active).toBe(false);expect(sweep.isValid).toBe(false);
+  });
+});
+
+describe('连点彩蛋叠图生命周期',()=>{
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  it('小猫只在落地叫一次、两姿态互斥、播放中点击不叠加，结束可重播',async()=>{
+    const h=harness();const View=h.load('TapEggView');const config=configOf('10').eggs![0].tapAnimation!;
+    const board=new h.Node('board');const play=vi.fn();const started=vi.fn();const load=vi.fn((_key:string,done:any)=>done({originalSize:{width:288,height:449}}));
+    const v=new View(board,load,{prepare:()=>Promise.resolve(),play,stop:vi.fn()},started);const original={width:1536,height:864},box={width:1280,height:720};
+    v.tap('cat',config,0,original,box);expect(board.children).toHaveLength(0);v.tap('cat',config,.2,original,box);await flush();
+    expect(started).toHaveBeenCalledTimes(1);expect(board.children).toHaveLength(2);v.tap('cat',config,.3,original,box);expect(load).toHaveBeenCalledTimes(2);
+    v.update(.44,original,box);expect(play).not.toHaveBeenCalled();v.update(.01,original,box);expect(play).toHaveBeenCalledExactlyOnceWith('C10');
+    expect(v.nodes[0].opacity.opacity).toBe(0);expect(v.nodes[1].opacity.opacity).toBe(255);
+    v.update(.5,original,box);expect(play).toHaveBeenCalledTimes(1);v.update(2,original,box);expect(board.children).toHaveLength(0);
+    v.tap('cat',config,4,original,box);v.tap('cat',config,4.2,original,box);await flush();expect(started).toHaveBeenCalledTimes(2);
+  });
+  it('离开场景取消正在加载的彩蛋，旧资源迟到不能补播，返回需重新连击',async()=>{
+    const h=harness();const View=h.load('TapEggView');const config=configOf('07').eggs![0].tapAnimation!;const board=new h.Node('board');
+    const pending:any[]=[];const started=vi.fn();const stop=vi.fn();const v=new View(board,(_key:string,done:any)=>pending.push(done),{prepare:()=>Promise.resolve(),play:vi.fn(),stop},started);
+    const size={width:1536,height:864};v.tap('hat',config,0,size,size);v.tap('hat',config,.2,size,size);v.tap('hat',config,.4,size,size);v.clear();
+    for(const done of pending)done({originalSize:{width:100,height:100}});await flush();expect(board.children).toHaveLength(0);expect(started).not.toHaveBeenCalled();
+    v.tap('hat',config,1,size,size);v.tap('hat',config,1.2,size,size);expect(pending).toHaveLength(4);expect(stop).toHaveBeenCalled();
+  });
+  it('帽子三击动画不拦截触摸，尺寸变化后按同一原图重新换算，清理后没有残留',async()=>{
+    const h=harness();const View=h.load('TapEggView');const config=configOf('07').eggs![0].tapAnimation!;const board=new h.Node('board');
+    const v=new View(board,(_key:string,done:any)=>done({originalSize:{width:164,height:82}}),{prepare:()=>Promise.resolve(),play:vi.fn(),stop:vi.fn()},()=>{});
+    const original={width:1536,height:864};for(const t of [0,.2,.4])v.tap('hat',config,t,original,original);await flush();v.update(.35,original,original);
+    const first=v.nodes[0].node;expect(first.position.x).toBeCloseTo(1107);expect(first.listeners.size).toBe(0);
+    v.update(0,original,{width:768,height:432});expect(first.position.x).toBeCloseTo(553.5);v.clear();expect(board.children).toHaveLength(0);expect(first.isValid).toBe(false);
+  });
+});
+
+it('第七关实际热点三击才播放，重复触发只记一次个人发现，不弹文字或改变主线',async()=>{
+  const h=harness();const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo',initialView:'B'});r.goToScene('page2');
+  const v=h.viewFor(r,config);v.boardLayer=new h.Node('board');const found:any[]=[];r.on('egg:found',e=>found.push(e));
+  const now=vi.spyOn(Date,'now');
+  try {
+    for(const t of [0,200]){now.mockReturnValue(t);v.onHotspotClick('hs_b_graduation_egg');}expect(found).toHaveLength(0);
+    now.mockReturnValue(400);v.onHotspotClick('hs_b_graduation_egg');await new Promise(resolve=>setImmediate(resolve));expect(found).toHaveLength(1);
+    expect(r.getState().lastLine).toBeNull();expect(r.getInventory()).toEqual([]);v.tapEggView.update(3,v.originalSize,v.box);
+    for(const t of [4000,4200,4400]){now.mockReturnValue(t);v.onHotspotClick('hs_b_graduation_egg');}await new Promise(resolve=>setImmediate(resolve));
+    expect(found).toHaveLength(1);expect(v.tapEggView.nodes).toHaveLength(4);
+    v.renderedSceneKey='B:page2';v.renderView=vi.fn();r.goToScene('train1');v.applyState(r.getState());expect(v.tapEggView.nodes).toHaveLength(0);
+  } finally {now.mockRestore();}
+});
+
+it('第七关检测报告和维护手册与重玩按钮使用相同控件尺寸和24号字',()=>{
+ const h=harness();const config=configOf('07');
+ for(const scene of ['general','page1']){
+  const r=new LevelRuntime(config,{mode:'solo',initialView:'B'});r.goToScene(scene);const v=h.viewFor(r,config);v.boardLayer=new h.Node('board');v.hasBackdrop=true;
+  v.syncHotspots(r.getState().hotspots);
+  const id=scene==='general'?'hs_b_records':'hs_b_rules';const node=v.hotspotNodes.get(id);const control=node.getChildByName('control');
+  expect(node.getComponent(h.UITransform).width).toBe(132);expect(node.getComponent(h.UITransform).height).toBe(44);
+  expect(control.getComponent(h.UITransform).width).toBe(132);expect(control.getComponent(h.UITransform).height).toBe(44);
+  expect(control.getChildByName('text').getComponent(h.Label).fontSize).toBe(24);
+  const click=vi.fn();v.onHotspotClick=click;const event={propagationStopped:false};control.emit(h.Node.EventType.TOUCH_END,event);
+  expect(click).toHaveBeenCalledExactlyOnceWith(id);expect(event.propagationStopped).toBe(true);
+ }
+});
+
+it('彩蛋开始时收起旧对白和背包；特写遮罩打开时取消动画，不在遮罩后继续播放',async()=>{
+ const h=harness();const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo',initialView:'B'});r.goToScene('page2');r.say('旧的维护记录');
+ const v=h.viewFor(r,config);v.boardLayer=new h.Node('board');v.inventoryPanel={close:vi.fn()};const now=vi.spyOn(Date,'now');
+ try {
+  for(const t of [0,200,400]){now.mockReturnValue(t);v.onHotspotClick('hs_b_graduation_egg');}await new Promise(resolve=>setImmediate(resolve));
+  expect(r.getState().lastLine).toBe('');expect(v.inventoryPanel.close).toHaveBeenCalled();expect(v.tapEggView.nodes).toHaveLength(4);
+  v.detailPopup={isOpen:()=>true};v.refreshGuideTutorial=vi.fn();v.isAwaitingResult=()=>false;v.update(.1);
+  expect(v.tapEggView.nodes).toHaveLength(0);
+ } finally {now.mockRestore();}
 });

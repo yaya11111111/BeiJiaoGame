@@ -1454,6 +1454,18 @@
           "gotoScene": "terminal_open",
           "hiddenByDefault": true,
           "placeholderLabel": "查看已解锁档案电脑"
+        },
+        {
+          "nodeId": "hs_b_cat_egg",
+          "scene": "office",
+          "rect": [
+            186,
+            423,
+            207,
+            277
+          ],
+          "action": "inspect",
+          "placeholderLabel": "书柜旁的小猫"
         }
       ]
     }
@@ -1715,5 +1727,39 @@
     "front": "details/L10_card_2",
     "back": "details/L10_card_1",
     "holdSec": 1.2
-  }
+  },
+  "eggs": [
+    {
+      "eggId": "L10_egg_cat",
+      "title": "书柜旁的小猫",
+      "nodeId": "hs_b_cat_egg",
+      "viewId": "B",
+      "tapAnimation": {
+        "kind": "cat",
+        "taps": 2,
+        "maxGapSec": 1,
+        "soundKey": "C10",
+        "sprites": [
+          {
+            "assetKey": "overlays/L10_cat1",
+            "rect": [
+              296,
+              452,
+              123,
+              191.77
+            ]
+          },
+          {
+            "assetKey": "overlays/L10_cat2",
+            "rect": [
+              419,
+              644,
+              150.99,
+              166
+            ]
+          }
+        ]
+      }
+    }
+  ]
 }

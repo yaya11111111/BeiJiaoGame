@@ -151,7 +151,8 @@
           "itemId": "seen_A1",
           "detailKey": "details/L09_paper_clue_detail",
           "revealsNode": "hs_a_read_A1",
-          "text": "先看纸张特征。关闭后再点这张纸页，可查看原稿。"
+          "text": "先看纸张特征。关闭后再点这张纸页，可查看原稿。",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_A1",
@@ -180,7 +181,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_A2",
           "detailKey": "details/L09_paper_A2",
-          "revealsNode": "hs_a_read_A2"
+          "revealsNode": "hs_a_read_A2",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_A2",
@@ -209,7 +211,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_A3",
           "detailKey": "details/L09_paper_A3",
-          "revealsNode": "hs_a_read_A3"
+          "revealsNode": "hs_a_read_A3",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_A3",
@@ -238,7 +241,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_A4",
           "detailKey": "details/L09_paper_A4",
-          "revealsNode": "hs_a_read_A4"
+          "revealsNode": "hs_a_read_A4",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_A4",
@@ -267,7 +271,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_B1",
           "detailKey": "details/L09_paper_B1",
-          "revealsNode": "hs_a_read_B1"
+          "revealsNode": "hs_a_read_B1",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_B1",
@@ -296,7 +301,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_B2",
           "detailKey": "details/L09_paper_B2",
-          "revealsNode": "hs_a_read_B2"
+          "revealsNode": "hs_a_read_B2",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_B2",
@@ -325,7 +331,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_B3",
           "detailKey": "details/L09_paper_B3",
-          "revealsNode": "hs_a_read_B3"
+          "revealsNode": "hs_a_read_B3",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_B3",
@@ -354,7 +361,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "seen_B4",
           "detailKey": "details/L09_paper_B4",
-          "revealsNode": "hs_a_read_B4"
+          "revealsNode": "hs_a_read_B4",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_read_B4",
@@ -503,7 +511,8 @@
             280,
             345
           ],
-          "hiddenByDefault": true
+          "hiddenByDefault": true,
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_evidence_entry",
@@ -699,7 +708,8 @@
           "produces": "restored_task",
           "successText": "获得完整任务单。返回主场景，在右侧桌上的红色印章处盖章。",
           "buttonLabel": "恢复完整任务单",
-          "detailKey": "details/L09_restored_task"
+          "detailKey": "details/L09_restored_task",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_a_stamp",
@@ -1096,7 +1106,9 @@
           ],
           "action": "pickup",
           "placeholderLabel": "档案核对",
-          "itemId": "ev_send"
+          "itemId": "ev_send",
+          "detailKey": "details/L09_evidence_send",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_b_relay_evidence",
@@ -1112,7 +1124,9 @@
           "itemId": "ev_transit",
           "requiresItem": [
             "scan_done"
-          ]
+          ],
+          "detailKey": "details/L09_evidence_relay",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_b_receive_evidence",
@@ -1125,7 +1139,9 @@
           ],
           "action": "pickup",
           "placeholderLabel": "档案核对",
-          "itemId": "ev_receive"
+          "itemId": "ev_receive",
+          "detailKey": "details/L09_evidence_receive",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_b_execution",
@@ -1140,7 +1156,8 @@
           "placeholderLabel": "档案核对",
           "itemId": "ev_exec",
           "detailKey": "details/L09_evidence_execution",
-          "text": "小轨按收到的可读取任务执行。"
+          "text": "小轨按收到的可读取任务执行。",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_b_replace",
@@ -1160,7 +1177,8 @@
           "acceptedItems": [
             "restored_task"
           ],
-          "prompt": "先在背包选中完整任务单，再点击这里使用。"
+          "prompt": "先在背包选中完整任务单，再点击这里使用。",
+          "revealsNode": "hs_b_replaced_record"
         },
         {
           "nodeId": "hs_b_verify",
@@ -1225,7 +1243,8 @@
           "successText": "维护日志已归档。取得卡 09《社团工作台》，背字“答”，以及最终展区权限卡。小轨恢复了一条未发送的信息：“海海，如果你还愿意，就把最后一站走完。”",
           "rejectText": "事件顺序和时间戳对不上，再核对一次维护日志。",
           "scene": "log",
-          "detailKey": "details/L09_unsent_message"
+          "detailKey": "details/L09_unsent_message",
+          "detailAnimation": "pop"
         },
         {
           "nodeId": "hs_b_versions_versions",
@@ -1421,6 +1440,34 @@
           "action": "goto",
           "gotoScene": "versions",
           "placeholderLabel": "档案核对"
+        },
+        {
+          "nodeId": "hs_b_binders_egg",
+          "scene": "main",
+          "rect": [
+            120,
+            508,
+            208,
+            187
+          ],
+          "action": "inspect",
+          "placeholderLabel": "文件夹的站岗日常",
+          "text": "小轨：这一排文件夹已进入待命状态。\n海海：它们每天最重要的工作是什么？\n小轨：站得整整齐齐。"
+        },
+        {
+          "nodeId": "hs_b_replaced_record",
+          "scene": "receiver",
+          "rect": [
+            550,
+            670,
+            700,
+            55
+          ],
+          "action": "inspect",
+          "hiddenByDefault": true,
+          "placeholderLabel": "原截断记录已替换",
+          "buttonLabel": "原截断记录（已替换）",
+          "text": "页面中的截断稿为历史接收记录，已用完整任务单替换。纸质盖章与电子替换分别确认后才可核验。"
         }
       ]
     }
@@ -1434,5 +1481,14 @@
     "front": "details/L09_card_2",
     "back": "details/L09_card_1",
     "holdSec": 1.2
-  }
+  },
+  "eggs": [
+    {
+      "eggId": "L09_egg_binders",
+      "title": "文件夹的站岗日常",
+      "nodeId": "hs_b_binders_egg",
+      "viewId": "B",
+      "once": true
+    }
+  ]
 }

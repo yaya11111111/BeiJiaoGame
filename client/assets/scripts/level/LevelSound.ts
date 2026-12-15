@@ -7,6 +7,7 @@ const ACTIONS: Record<string, Record<string, SoundCue[]>> = {
  L02: { hs_b_assemble:[{key:'C05'}], hs_a_signpost:[{key:'C05'}] },
  L03: { hs_b_cabinet:[{key:'C04'}] },
  L04: { hs_a_shelf_order:[{key:'C03'}], hs_b_locker_slot:[{key:'C03'}] },
+ L07: { hs_b_install_shaft:[{key:'C03',maxSec:0.4}] },
  L08: { hs_a_assemble:[{key:'C03',maxSec:0.4}], hs_a_cabinet:[{key:'C04'}] },
  L09: { hs_a_scanner:[{key:'L09-01'}], hs_a_stamp:[{key:'C06'}] },
  L10: { hs_a_stairs_b1:[{key:'C04'}], hs_a_keycabinet:[{key:'C04'}], hs_a_equipment_room:[{key:'C04'}], hs_b_terminal:[{key:'C04'}], hs_b_toolbox:[{key:'C03'}], hs_a_b1_main:[{key:'L10-01'}], hs_b_release:[{key:'C04'}] },

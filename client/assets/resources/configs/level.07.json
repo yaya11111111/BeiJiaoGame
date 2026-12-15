@@ -1,5 +1,5 @@
 {
-  "_note": "第七站（公开 ID L07）。A 侧保留 bg/L08_train_A 资源路径，火车为 L07_train.png。B 侧接入 L07_B_page1/page2，点击右页区域翻页；文字说明与检测记录保留，翻页不改变列车状态。",
+  "_note": "B 探索车厢取得操作轴，返回总览从共享背包安装；A 保留三轮线路测试。安装与图书馆联锁独立判定。",
   "levelId": "L07",
   "chapterId": "history",
   "title": "第 7 关 · 八教",
@@ -17,19 +17,185 @@
     },
     "B": {
       "viewId": "B",
-      "assetKey": "bg/L07_B_page1",
+      "initialScene": "general",
+      "scenes": {
+        "general": {
+          "assetKey": "bg/L07_B_general"
+        },
+        "train1": {
+          "assetKey": "bg/L07_B_train1",
+          "backScene": "general"
+        },
+        "train2": {
+          "assetKey": "bg/L07_B_train2",
+          "backScene": "train1",
+          "redirectWhen": {
+            "itemId": "c_shaft_taken",
+            "sceneId": "train2_taken"
+          }
+        },
+        "page1": {
+          "assetKey": "bg/L07_B_page1",
+          "backScene": "train1"
+        },
+        "page2": {
+          "assetKey": "bg/L07_B_page2",
+          "backScene": "train1"
+        },
+        "train2_taken": {
+          "assetKey": "bg/L07_B_train2_taken",
+          "backScene": "train1"
+        }
+      },
       "hotspots": [
         {
-          "nodeId": "hs_b_rules",
-          "placeholderLabel": "维护手册",
+          "nodeId": "hs_b_enter_train",
+          "scene": "general",
+          "rect": [
+            9,
+            412,
+            724,
+            193
+          ],
+          "action": "goto",
+          "gotoScene": "train1",
+          "placeholderLabel": "进入车厢"
+        },
+        {
+          "nodeId": "hs_b_install_shaft",
+          "scene": "general",
+          "rect": [
+            736,
+            512,
+            64,
+            162
+          ],
+          "action": "use",
+          "acceptedItems": [
+            "c_shaft"
+          ],
+          "consumes": [
+            "c_shaft"
+          ],
+          "produces": "c_shaft_installed",
+          "prompt": "两节车厢连接处的传动座空着。有什么东西能装在这里？",
+          "rejectText": "这件东西装不进传动座。",
+          "successText": "操作杆嵌入传动座，齿轮重新咬合。",
+          "placeholderLabel": "C 道岔安装点"
+        },
+        {
+          "nodeId": "hs_b_notebook",
+          "scene": "train1",
+          "rect": [
+            308,
+            471,
+            298,
+            124
+          ],
+          "action": "goto",
+          "gotoScene": "page1",
+          "placeholderLabel": "桌上笔记本"
+        },
+        {
+          "nodeId": "hs_b_next_carriage",
+          "scene": "train1",
+          "rect": [
+            735,
+            170,
+            158,
+            291
+          ],
+          "action": "goto",
+          "gotoScene": "train2",
+          "placeholderLabel": "第二节车厢"
+        },
+        {
+          "nodeId": "hs_b_take_shaft",
+          "scene": "train2",
+          "rect": [
+            1051,
+            268,
+            312,
+            583
+          ],
+          "action": "pickup",
+          "itemId": [
+            "c_shaft",
+            "c_shaft_taken"
+          ],
+          "text": "一根可以拆卸的操作杆。",
+          "detailKey": "details/L07_shaft",
+          "detailAnimation": "pop",
+          "placeholderLabel": "C 道岔操作轴",
+          "gotoScene": "train2_taken"
+        },
+        {
+          "nodeId": "hs_b_page_next",
+          "scene": "page1",
           "rect": [
             803,
             115,
             684,
             623
           ],
+          "action": "goto",
+          "gotoScene": "page2",
+          "placeholderLabel": "翻到第二页"
+        },
+        {
+          "nodeId": "hs_b_page_previous",
+          "scene": "page2",
+          "rect": [
+            0,
+            115,
+            740,
+            623
+          ],
+          "action": "goto",
+          "gotoScene": "page1",
+          "placeholderLabel": "翻到第一页"
+        },
+        {
+          "nodeId": "hs_b_rules",
+          "scene": "page1",
+          "rect": [
+            40,
+            760,
+            300,
+            65
+          ],
           "action": "inspect",
-          "text": "A 白：思源楼后走外环；A 蓝：进入图书馆、学四、机械楼。\n\nB 是图书馆检测灯，经过后自动点亮并解锁 C。\n\nC 白：绕过八教；C 蓝：经过八教。第二轮会停在机械楼，请让搭档手动切蓝 C 后继续。\n\nD 是西操场检测灯，经过后自动点亮。\n\n前两轮在学活后测试回库，灯色保留。完成八教检测并回库、四灯全蓝后，才可启动正式模式，学活后通往天佑。"
+          "buttonLabel": "维护手册",
+          "text": "A 白：思源楼后走外环；A 蓝：进入图书馆、学四、机械楼。\n\nB 是图书馆检测灯，经过后自动点亮并解除 C 的电子联锁；C 的机械传动也必须完好。\n\nC 白：绕过八教；C 蓝：经过八教。第二轮会停在机械楼，请让搭档手动切蓝 C 后继续。\n\nD 是西操场检测灯，经过后自动点亮。\n\n前两轮在学活后测试回库，灯色保留。完成八教检测并回库、四灯全蓝后，才可启动正式模式，学活后通往天佑。",
+          "placeholderLabel": "维护手册",
+          "rightBottomSlot": 2
+        },
+        {
+          "nodeId": "hs_b_records",
+          "scene": "general",
+          "rect": [
+            1080,
+            750,
+            350,
+            65
+          ],
+          "action": "inspect",
+          "buttonLabel": "检测报告",
+          "text": "尚未生成检测报告。",
+          "placeholderLabel": "查看检测报告",
+          "rightBottomSlot": 2
+        },
+        {
+          "nodeId": "hs_b_graduation_egg",
+          "scene": "page2",
+          "rect": [
+            899,
+            237,
+            441,
+            209
+          ],
+          "action": "inspect",
+          "placeholderLabel": "屋顶上的学士帽"
         }
       ]
     }
@@ -42,12 +208,25 @@
       "name": "线路连接图③",
       "iconKey": "details/L07_route_fragment_03",
       "desc": "连接第八教学楼、西操场、学生活动服务中心和天佑会堂主展区。"
+    },
+    "c_shaft": {
+      "name": "操作杆",
+      "iconKey": "details/L07_shaft"
+    },
+    "c_shaft_installed": {
+      "name": "C 道岔操作轴已安装",
+      "hidden": true
+    },
+    "c_shaft_taken": {
+      "name": "操作轴已取走",
+      "hidden": true
     }
   },
   "hints": [
-    "先用 A 白完成第一轮外环测试，西操场会自动点亮 D。",
-    "第二轮将 A 切蓝，经过图书馆后 B 点亮、C 解锁，列车会停在机械楼。",
-    "在机械楼手动将 C 切蓝，再继续经过八教并回库；四灯全蓝后启动正式模式。"
+    "先核对维护笔记中的外环线路，完成第一次测试。",
+    "车厢内也许留有维护资料和替换零件。",
+    "车外连接处的空传动座，需要与之匹配的操作杆。",
+    "经过图书馆可解除电子联锁；完成八教检测并回库后，再核对正式运行条件。"
   ],
   "rewards": {
     "progress": [
@@ -58,5 +237,59 @@
     "front": "details/L07_card_2",
     "back": "details/L07_card_1",
     "holdSec": 1.2
-  }
+  },
+  "eggs": [
+    {
+      "eggId": "L07_egg_graduation",
+      "title": "屋顶上的学士帽",
+      "nodeId": "hs_b_graduation_egg",
+      "viewId": "B",
+      "tapAnimation": {
+        "kind": "graduation",
+        "taps": 3,
+        "maxGapSec": 1,
+        "sprites": [
+          {
+            "assetKey": "overlays/L07_hat",
+            "rect": [
+              1025,
+              214,
+              164,
+              82
+            ]
+          },
+          {
+            "assetKey": "overlays/L07_star",
+            "rect": [
+              841,
+              214,
+              87,
+              75
+            ],
+            "angleDeg": -15
+          },
+          {
+            "assetKey": "overlays/L07_star",
+            "rect": [
+              1004,
+              85,
+              87,
+              75
+            ],
+            "angleDeg": 10
+          },
+          {
+            "assetKey": "overlays/L07_star",
+            "rect": [
+              1253,
+              139,
+              87,
+              75
+            ],
+            "angleDeg": -8
+          }
+        ]
+      }
+    }
+  ]
 }

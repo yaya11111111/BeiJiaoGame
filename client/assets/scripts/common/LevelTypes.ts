@@ -88,6 +88,8 @@ export interface HotspotConfig {
    * （第 1 关的工具盒同时给蓝方印章和磁吸杆）。
    */
   itemId?: string | string[];
+  /** 同一物件在不同场景的拾取热点共用完成态，消耗后仍不可重复领取。 */
+  pickupGroup?: string;
   text?: string;
   /**
    * 特写资源 key，位于 levels Bundle 的 details/ 下。
@@ -316,6 +318,8 @@ export interface EggConfig {
   overlay?: RevealOverlayConfig;
   /** 连续点击彩蛋，达到阈值后由界面调用 triggerEgg；普通点击不会自动记录发现。 */
   knock?: EggKnockConfig;
+  /** 可重复播放的连点短动画，发现记录仍按个人去重。 */
+  tapAnimation?: EggTapAnimationConfig;
   /**
    * 「点一次随机二选一」（L03 正门）：首次点击按 `seed + 关卡 + 节点` 决定结果，
    * 之后不再重抽。双人靠同一个 roomCode 当 seed，两端结果一致。
@@ -358,6 +362,14 @@ export interface EggDoorConfig {
   noteItem: string;
   /** 抽到「人物」时在门上浮现的叠图 */
   characterOverlay: RevealOverlayConfig;
+}
+
+export interface EggTapAnimationConfig {
+  kind: 'graduation' | 'cat';
+  taps: number;
+  maxGapSec: number;
+  sprites: Array<{assetKey: string; rect: [number, number, number, number]; angleDeg?: number}>;
+  soundKey?: string;
 }
 
 export interface EggKnockConfig {

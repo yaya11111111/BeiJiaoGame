@@ -1471,6 +1471,7 @@ describe('彩蛋（FR-13）—— 发现瞬间上报，不参与主线', () => {
     const config = parseLevelConfig(JSON.parse(readFileSync(resolve(here, '../assets/resources/configs/level.guide.json'), 'utf8')));
     const runtime = new LevelRuntime(config, { mode: 'solo', knownEggIds: ['GUIDE_window'] });
     expect(runtime.getActiveEggIds()).toEqual([]);
+    runtime.switchView('B');
     expect(runtime.triggerEgg('hs_b_window')).toBe(true);
     expect(runtime.triggerEgg('hs_b_window')).toBe(false);
     runtime.switchView('B');
@@ -1479,6 +1480,7 @@ describe('彩蛋（FR-13）—— 发现瞬间上报，不参与主线', () => {
     runtime.reset();
     expect(runtime.getActiveEggIds()).toEqual([]);
     expect(runtime.getReview().eggs?.found).toBe(1);
+    runtime.switchView('B');
     expect(runtime.triggerEgg('hs_b_window')).toBe(true);
   });
 
