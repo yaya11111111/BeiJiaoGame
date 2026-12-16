@@ -31,14 +31,14 @@ describe('关卡配置校验 —— 真实关卡能通过校验', () => {
     expect(config.levelId).toBe('GUIDE');
     expect(config.views.A.assetKey).toBe('bg/GUIDE_A');
     expect(config.puzzle!.input).toBe('form');
-    // 面板类关卡的提交热点是「点它打开面板」的开关，所以是必填的
+    // 面板类关卡的提交热点是点它打开面板的开关，所以是必填的
     expect(config.puzzle!.submitNodeId).toBe('hs_b_register');
   });
 
   it('level.01.json 能通过校验，并且是「操作通关」型（没有 puzzle）', () => {
     const config = parseLevelConfig(loadRaw('level.01.json'));
     expect(config.levelId).toBe('L01');
-    // 第 1 关最后一步是「把券插进 06 号柜」，那是操作不是答题，所以没有 puzzle
+    // 第 1 关最后一步是把券插进 06 号柜，那是操作不是答题，所以没有 puzzle
     expect(config.puzzle).toBeUndefined();
 
     const all = [...config.views.A.hotspots, ...config.views.B.hotspots];
@@ -571,7 +571,7 @@ describe('通关条件：答题通 或 操作通，二选一但必须有一个',
   it('completes 标在非 use 热点上 → 抛错（别的动作没有「成功」这一步）', () => {
     const raw = validRaw();
     raw.puzzle = { type: 'route_rebuild', answer: ['a'], submitNodeId: 'hs_b_submit' };
-    raw.views.A.hotspots[0].completes = true; // pickup
+    raw.views.A.hotspots[0].completes = true; // 拾取动作
     // 拦在 parseHotspot：「非 use 却写了 use 专属字段」，比在汇总处再查一遍更早也更准
     expect(() => parseLevelConfig(raw)).toThrow(/只有 action 为 use 时才生效/);
   });

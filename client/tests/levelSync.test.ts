@@ -28,7 +28,7 @@ function roomEvent(
   return { seq, type, senderId, ts: 1000 + seq, payload };
 }
 
-/** 造一份「房间流水」，publish 时依次分配 seq */
+/** 造一份房间流水，publish 时依次分配 seq */
 function roomScript(initial: RoomEvent[] = []) {
   const log = [...initial];
   return {

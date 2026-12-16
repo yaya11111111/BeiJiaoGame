@@ -10,7 +10,7 @@ import { createHash } from 'node:crypto'
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const cloud: any = require('wx-server-sdk')
 
-// DYNAMIC_CURRENT_ENV 表示「用当前这个云开发环境」，换个环境不用改代码
+// DYNAMIC_CURRENT_ENV 表示用当前这个云开发环境，换个环境不用改代码
 cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 
 const db = cloud.database()
@@ -42,7 +42,7 @@ export const C = {
    * - 审核通过索引 `_id` = `approved_<sha256(fileID)>`（`assertApprovedMedia` 校验）
    *
    * 为什么要单独一张表而不是直接信客户端传的 avatarUrl：
-   * 昵称和头像都是用户可编辑内容，必须能证明「这张图是本人上传且审核通过的」。
+   * 昵称和头像都是用户可编辑内容，必须能证明这张图是本人上传且审核通过的。
    * 只认 fileID 精确匹配，客户端换个 https 链接就绕不过去。
    * 客户端不可直接读写，只能经云函数。
    */
@@ -60,7 +60,7 @@ export const C = {
 /**
  * 双人存档的键：两个 openid **升序排序**后拼起来。
  *
- * 排序是必须的 —— 否则「A 建房」和「B 建房」会算出两个不同的 key，
+ * 排序是必须的 —— 否则A 建房和B 建房会算出两个不同的 key，
  * 两人再组队时就找不到上一份存档了。
  *
  * pairKey 作为普通字段靠索引查。新文档的 `_id` 由 pairKey 和关卡 ID 的摘要生成。
@@ -77,7 +77,7 @@ export function savePairKey(openids: string[]): string {
  *
  * 长度估算：28(openid) + 1 + 3(levelId) + 1 + 4(mode) ≈ 37 字符，安全。
  * 注意双人存档那边不能这么拼（两个 openid 会到 60 字符，接近 _id 上限），
- * 所以 saves 走「pairKey + levelId 摘要」的 _id，别把两处的做法搞混。
+ * 所以 saves 走pairKey + levelId 摘要的 _id，别把两处的做法搞混。
  */
 export function scoreId(openid: string, levelId: string, mode: string): string {
   return `${openid}_${levelId}_${mode}`

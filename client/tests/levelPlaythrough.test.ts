@@ -12,16 +12,16 @@ import { memoryKeyValueStore } from '../assets/scripts/ui/LocalStore';
 import { loadPlayerLibrary, savePlayerLibrary } from '../assets/scripts/ui/PlayerLibrary';
 
 /**
- * 每一关都要能真的通关 —— 这是自动化的「可解性检查」。
+ * 每一关都要能真的通关 —— 这是自动化的可解性检查。
  *
  * 为什么单独一个文件、而且**故意和关卡设计耦合**：
  * 引擎测试（levelRuntime.test.ts）用夹具、不碰真实关卡，是为了让设计变更不拖崩它们。
- * 但**「这关到底能不能通」只有拿真实关卡走一遍才知道** —— 漏一个道具、
+ * 但**这关到底能不能通只有拿真实关卡走一遍才知道** —— 漏一个道具、
  * 一个热点忘了标 revealsNode、顺序串错了，配置校验全都能过，
  * 玩家却会卡死在中间。这类错是我最怕的，因为它只在有人玩到那儿才暴露。
  *
  * 所以：**改动关卡设计时，这个文件里的对应路径要一起改**。
- * 它红了不代表引擎坏了，代表「按配置走，这一关通不了」。
+ * 它红了不代表引擎坏了，代表按配置走，这一关通不了。
  */
 
 const here = dirname(fileURLToPath(import.meta.url));

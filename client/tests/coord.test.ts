@@ -4,7 +4,7 @@ import { fitContain, mapRect, mapRectIntoBox, scaleFactors, type Size } from '..
 
 const square: Size = { width: 1000, height: 1000 };
 
-/** 换算是浮点乘法，边界值会有 1e-16 级的误差，比较「有没有超出」时要留容差 */
+/** 换算是浮点乘法，边界值会有 1e-16 级的误差，比较有没有超出时要留容差 */
 const EPS = 1e-9;
 
 describe('坐标换算 —— scaleFactors', () => {
@@ -159,7 +159,7 @@ describe('坐标换算 —— mapRectIntoBox 把留边一起算了', () => {
   });
 
   it('整张图铺满 box 内后，任何一个热点都落在 box 范围内', () => {
-    // 这条守的是「热点跑到屏幕外点不到」这类只在某种屏幕比例下才犯的错
+    // 这条守的是热点跑到屏幕外点不到这类只在某种屏幕比例下才犯的错
     const box = { width: 960, height: 640 };
     const corners: Array<[number, number, number, number]> = [
       [0, 0, 1, 1],

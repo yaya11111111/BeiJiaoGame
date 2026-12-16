@@ -81,8 +81,8 @@ export function initWechatCloud(runtime: WxRuntime | undefined = getWxRuntime())
     initialized = true;
     return true;
   } catch (error) {
-    // A wrong AppID, missing environment, or an invalid developer session can
-    // make wx.cloud.init throw before any callFunction is attempted.
+    // 应用标识错误、云环境缺失或开发者会话失效，都可能让云初始化直接抛错，
+    // 此时尚未调用任何云函数，需要先处理初始化失败。
     console.error('[WechatCloud] cloud init error:', error);
     initialized = false;
     return false;

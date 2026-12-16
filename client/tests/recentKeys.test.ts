@@ -7,7 +7,7 @@ import { touchRecent } from '../assets/scripts/common/RecentKeys';
  *
  * 这条规则**搞错的两种后果都不轻**：
  * - 淘汰掉了当前正在显示的那张 → 花屏
- * - 该放的不放 → 内存下不来，真机上「运行内存不够」被杀
+ * - 该放的不放 → 内存下不来，真机上运行内存不够被杀
  *
  * 而调用它的 `LevelView` import 'cc'、单测碰不到，所以规则本身抽到
  * `common/RecentKeys.ts` 这里测。
@@ -56,7 +56,7 @@ describe('touchRecent：最近用过的 key 顺序表', () => {
   });
 
   it('全都被钉住、腾不出位置时 → 宁可超上限，也不放掉正在显示的', () => {
-    // 上限 1 意味着「只留当前这张」，但它正显示着另一张 —— 那就两张都留着
+    // 上限 1 意味着只留当前这张，但它正显示着另一张 —— 那就两张都留着
     const { order, evicted } = touchRecent(['showing'], 'next', 1, ['showing']);
     expect(evicted).toEqual([]);
     expect(order).toEqual(['showing', 'next']);
@@ -71,7 +71,7 @@ describe('touchRecent：最近用过的 key 顺序表', () => {
       order = r.order;
       evictedAll.push(...r.evicted);
     }
-    // 「走进去再退回来」的 L02_A_1 仍在（最近用过），只有最老的那张被淘汰
+    // 走进去再退回来的 L02_A_1 仍在（最近用过），只有最老的那张被淘汰
     expect(order).toEqual(['L02_A_1', 'L02_A_2', 'L02_A_2_right']);
     expect(evictedAll).toEqual(['L02_A_1_left']);
   });

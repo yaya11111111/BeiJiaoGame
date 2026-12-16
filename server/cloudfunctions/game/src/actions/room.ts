@@ -1,7 +1,7 @@
 /**
  * 双人房间：建房、入房、离开、查状态、心跳。
  *
- * 房间码就是文档 _id，所以「建房」和「查房」都不用建索引，一次 doc().get() 搞定。
+ * 房间码就是文档 _id，所以建房和查房都不用建索引，一次 doc().get() 搞定。
  */
 
 import { C, db, getDoc, now, progressId } from '../shared/db'
@@ -66,9 +66,9 @@ async function existingLevelIds(): Promise<Set<string> | null> {
 }
 
 /**
- * 算「两人都能玩」的关卡：各自可玩集合的交集。
+ * 算两人都能玩的关卡：各自可玩集合的交集。
  *
- * 「可玩」按 **unlocked** 算、不按 cleared —— 「已解锁、还没通关」正是要一起来通的那种。
+ * 可玩按 **unlocked** 算、不按 cleared —— 已解锁、还没通关正是要一起来通的那种。
  *
  * **GUIDE 有意留在集合里**（2026-10-12 和 E 确认）：新手引导关允许双人一起玩，
  * 所以每个玩家的可玩集合都先塞一个 GUIDE，两个零进度的新手交集也不会是空集。
@@ -115,8 +115,8 @@ async function playableLevelIdsFor(players: Array<{ openid: string }>): Promise<
 
     // 前缀补齐（2026-11-26 修）：以前只按 `furthestCleared + 1` 补，只要进度里有一关
     // 文档缺失（典型现场：L05 从没被打开过、L06 却有一条 unlocked），列表就会变成
-    // 「0 1 2 3 4 6」这种带洞的数组，客户端又不能替后端补关，只能原样画出来。
-    // 现在同时看「最远到达」和「最远通关 + 1」，保证 0..highest 连续无洞。
+    // 0 1 2 3 4 6这种带洞的数组，客户端又不能替后端补关，只能原样画出来。
+    // 现在同时看最远到达和最远通关 + 1，保证 0..highest 连续无洞。
     const highestPlayable = Math.min(
       Math.max(furthestReached, furthestCleared + 1),
       LEVEL_ORDER.length - 1,
@@ -151,13 +151,13 @@ async function toSnapshot(
 ) {
   const me = room.players.find((p) => p.openid === myOpenid)
   const serverNow = now()
-  // 顺带告诉客户端「这一关有没有可恢复的存档」，省掉一次 save.load 往返。
+  // 顺带告诉客户端这一关有没有可恢复的存档，省掉一次 save.load 往返。
   // 房间不足 2 人时 peekSave 内部直接短路，不会真的去查集合。
   const peeked = saveInfo || await peekSave(room, room.levelId)
   const playableIds = playable || await playableLevelIds(room)
   // 不变式：快照里的 levelId 必须属于 playableLevelIds（2026-11-26 补）。
   // 进度收缩（同伴换账号、关卡被下架）时房间文档里的 levelId 可能已经不在列表里，
-  // 客户端拿到「列表里没有的当前关卡」既没法高亮，点开始还会进到不该进的关。
+  // 客户端拿到列表里没有的当前关卡既没法高亮，点开始还会进到不该进的关。
   const safeLevelId = playableIds.indexOf(room.levelId) >= 0
     ? room.levelId
     : (playableIds[playableIds.length - 1] || 'GUIDE')
@@ -183,7 +183,7 @@ async function toSnapshot(
 }
 
 /**
- * 更新 players 数组里「我」这一项。
+ * 更新 players 数组里我这一项。
  * 云开发的 update 不能直接改数组里的某个元素，所以只能整体取出、改完再 set 回去。
  * 房间最多 2 人，这样整体覆盖不会有并发问题。
  */
@@ -202,7 +202,7 @@ export async function create(params: any, ctx: ApiContext) {
   const levelId = requireString(params, 'levelId')
 
   // 不认识的关卡 id **直接报错**，不要静默改成 GUIDE。
-  // 静默降级的好处是「不会白屏」，代价是客户端传错参数时谁也不知道出过问题 ——
+  // 静默降级的好处是不会白屏，代价是客户端传错参数时谁也不知道出过问题 ——
   // 玩家只会看到房间莫名开在第 0 关。门口就拦掉，参数错就是参数错。
   if (LEVEL_ORDER.indexOf(levelId) < 0) {
     throw new ApiError({ ...ERROR.PARAM_INVALID, message: `关卡 ${levelId} 不存在` })

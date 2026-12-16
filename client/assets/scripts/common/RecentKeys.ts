@@ -20,7 +20,7 @@ export function touchRecent(
   const next = order.filter((item) => item !== key);
   next.push(key);
 
-  // limit 至少 1：否则「当前这张」自己就会被淘汰，那是必然的花屏
+  // limit 至少 1：否则当前这张自己就会被淘汰，那是必然的花屏
   const max = Math.max(1, limit);
   const evicted: string[] = [];
   let at = 0;

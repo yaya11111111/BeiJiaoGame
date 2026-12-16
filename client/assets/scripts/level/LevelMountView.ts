@@ -61,7 +61,7 @@ export interface LevelMountOptions {
   /** 之前已经发现过的彩蛋 id（E 的图鉴）。只用于累计数，本局彩蛋可重新触发 */
   knownEggIds?: string[];
   /**
-   * 发现一枚彩蛋的**瞬间**。外层接成 `library.add` 就能做到「中途退出也不丢」。
+   * 发现一枚彩蛋的**瞬间**。外层接成 `library.add` 就能做到中途退出也不丢。
    * 不接就只在结算的 `review.eggs` 里汇总。
    */
   onEggFound?: (egg: EggFound) => void;
@@ -83,7 +83,7 @@ export interface LevelMountOptions {
    * 调用方通过 review.status 区分导航与埋点，仅 playing 状态记录中途退出。
    */
   onExit?: (review: LevelReview) => void;
-  /** 退出按钮的文字。默认「退出」 */
+  /** 退出按钮的文字。默认退出 */
   exitText?: string;
   /** 通关展示结束后移交外层的延迟，默认 0 秒，见 DEFAULT_HANDOFF_DELAY_SEC。 */
   handoffDelaySec?: number;
@@ -172,7 +172,7 @@ export function mountLevel(options: LevelMountOptions): boolean {
   buildExitButton(root, record);
 
   // mounted 和藏外层都放在最后：前面任何一步抛错，都不该留下
-  // 「已经算挂上了」或者「外层被藏起来了」这种半截状态
+  // 已经算挂上了或者外层被藏起来了这种半截状态
   if (outer) outer.active = false;
   mounted = record;
 
@@ -182,7 +182,7 @@ export function mountLevel(options: LevelMountOptions): boolean {
 /**
  * 拆掉当前这关并恢复外层。重复调用是安全的。
  *
- * 通关后是自动调的（见 reportResult），玩家点「退出」也是调的它。
+ * 通关后是自动调的（见 reportResult），玩家点退出也是调的它。
  */
 export function unmountLevel(): void {
   const record = mounted;
@@ -271,8 +271,8 @@ function exitLevel(record: MountedLevel): void {
 
   const review = record.view.getReview();
   const callback = record.options.onExit;
-  // **无条件调**（见 onExit 的注释）：这里只负责「谁想知道了」，不替调用方
-  // 判断该不该报 —— 双人的「退出回房间页」在失败/通关后也得走这条路
+  // **无条件调**（见 onExit 的注释）：这里只负责谁想知道了，不替调用方
+  // 判断该不该报 —— 双人的退出回房间页在失败/通关后也得走这条路
   if (review && callback) {
     try {
       callback(review);

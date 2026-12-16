@@ -19,7 +19,7 @@
  *   node tools/fix-subpackage-entry.js
  *
  * 这个脚本是幂等的，重复跑没有副作用。等 Cocos 修了这个命名（或升级引擎版本）之后，
- * 这个文件就可以删掉了 —— 到那时它会报「没有需要修的」。
+ * 这个文件就可以删掉了 —— 到那时它会报没有需要修的。
  */
 
 const fs = require('node:fs');

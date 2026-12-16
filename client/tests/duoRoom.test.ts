@@ -21,12 +21,12 @@ import { memoryKeyValueStore } from '../assets/scripts/ui/LocalStore';
  * **双人房间 ↔ 关卡的衔接**：两个客户端各持一个视角，跑同一关、靠房间事件流水同步。
  *
  * 这一层以前没人测过 —— `levelSync.test.ts` 只测同步器本身（喂事件、断言回放），
- * 而「两个玩家各拿一个视角、一起把关卡打通」要**两个运行时 + 一条共享流水**
+ * 而两个玩家各拿一个视角、一起把关卡打通要**两个运行时 + 一条共享流水**
  * 才测得出来。真机验收要两个微信号、两台设备（云按 openid 认人），
  * 那部分在这里用内存版房间补上。
  *
  * 为什么用**真实关卡**（`assets/resources/configs/level.02.json`）而不是夹具：
- * 要验的正是「这条路径真的走得通」—— 一片碎片没同步过去，A 就永远进不了左岔路。
+ * 要验的正是这条路径真的走得通—— 一片碎片没同步过去，A 就永远进不了左岔路。
  * 夹具只覆盖机制，验不出跨视角的依赖。**关卡改设计了，这里的路径要跟着改。**
  */
 
@@ -42,7 +42,7 @@ function loadShipped(file: string): LevelConfig {
  * 夹具：**只覆盖机制，不跟剧情走**。
  * 真实关卡的文案/触点/答案会随 A/B 的设计一直改，拿它当夹具的话每次设计变更
  * 都会崩一批引擎测试（和 `levelRuntime.test.ts` 同一条理由）。
- * 但「能不能走通」得用真实关卡验 —— 两样各测各的。
+ * 但能不能走通得用真实关卡验 —— 两样各测各的。
  */
 function loadFixture(file: string): LevelConfig {
   return parseLevelConfig(JSON.parse(readFileSync(resolve(here, './fixtures', file), 'utf8')));

@@ -9,7 +9,7 @@ const PANEL_WIDTH = 960;
 const PADDING = 24;
 const ROW_HEIGHT = 56;
 const ROW_GAP = 12;
-/** 标签列宽。5 个汉字（「饮品补助券」）按 26px 要 130px，留一点余量 */
+/** 标签列宽。5 个汉字（饮品补助券）按 26px 要 130px，留一点余量 */
 const LABEL_WIDTH = 200;
 const LABEL_GAP = 16;
 const SUBMIT_HEIGHT = 52;
@@ -101,7 +101,7 @@ export class FormPanelView {
       const y = rowTop - heights[index] / 2;
       rowTop -= heights[index] + ROW_GAP;
 
-      // 锚点必须是 0.5：下面那个位置是「标签列的正中」。用 0（左对齐）的话
+      // 锚点必须是 0.5：下面那个位置是标签列的正中。用 0（左对齐）的话
       // 文字会从这个点往右排，4 个汉字直接压进右边的选项按钮里（第 3 关实测）
       const label = addLabel(this.body, `label_${index}`, field.label, 24, COLOR.text, 0.5, 0.5);
       label.node.setPosition(-PANEL_WIDTH / 2 + PADDING + LABEL_WIDTH / 2, y, 0);

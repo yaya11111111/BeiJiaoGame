@@ -49,7 +49,7 @@ export function dialoguePortraitLayout(box: { width: number; height: number }, i
 
 const SPEAKER_PREFIX = /^(?:海海(?:·大一|·毕业)?|小轨|小明|A|B)\s*[：:]/;
 
-/** Display-only paragraphs: preserve clue wording, quoted text and manual line breaks. */
+/** 仅调整显示分段，保留线索原文、引号内文字以及手动换行。 */
 export function layoutDialogueText(text: string): string {
   const normalized = text.replace(/\r\n?/g, '\n').split('\n').map(line => line.trim()).join('\n');
   const arrangeLine = (line: string): string => {
@@ -60,7 +60,7 @@ export function layoutDialogueText(text: string): string {
     const flush = () => { if (buffer.trim()) paragraphs.push(buffer.trim()); buffer = ''; };
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
-      // An inline speaker starts a new paragraph only outside a quoted clue.
+      // 行内出现说话人时，仅在引号包裹的线索之外另起一段。
       if (!quote && brackets === 0 && buffer.trim() && SPEAKER_PREFIX.test(line.slice(i)) && /[。！？!?；;”」"]\s*$/.test(buffer)) flush();
       if (!quote && (ch === '“' || ch === '「' || ch === '"')) quote = ch === '“' ? '”' : ch === '「' ? '」' : '"';
       else if (quote && ch === quote) quote = null;

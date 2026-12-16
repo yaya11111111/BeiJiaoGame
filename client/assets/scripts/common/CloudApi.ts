@@ -91,7 +91,7 @@ export interface SubmitParams {
   code?: string;
 }
 
-/** Server authoritative personal best in the current solo/duo leaderboard. */
+/** 当前单人或双人排行榜中的个人最佳成绩，以服务端结果为准。 */
 export interface ServerScore {
   score?: number | null;
   rank?: number | null;

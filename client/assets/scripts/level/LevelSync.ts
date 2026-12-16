@@ -151,7 +151,7 @@ export class LevelSync {
     this.probing = true;
     this.probeAttempts += 1;
     try {
-      // 先把自己的 start 发出去 —— 探测要能看到它，才知道「我在这条流水里站哪个位置」
+      // 先把自己的 start 发出去 —— 探测要能看到它，才知道我在这条流水里站哪个位置
       if (this.startSeq === null) {
         this.startSeq = await this.enqueue(START, {});
         if (this.startSeq === null && !this.runId) throw new Error('关卡开始标记未送达');

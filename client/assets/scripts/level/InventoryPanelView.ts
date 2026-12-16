@@ -10,7 +10,7 @@ import type { InventoryItem } from './LevelRuntime';
 import { clearChildren, COLOR, addLabel, uiNode } from './UiKitView';
 import type { SpriteFrame } from 'cc';
 
-/** 和 LevelView 那边同一套「取图 + 缓存」的约定 */
+/** 和 LevelView 那边同一套取图 + 缓存的约定 */
 export type FrameLoader = (assetKey: string, onDone: (frame: SpriteFrame | null) => void) => void;
 
 /** 导出面板宽度，供 LevelView 计算位置。 */
@@ -21,8 +21,8 @@ const GAP = 8;
 /** 格子中间那个图标方块的边长。内宽 84，两边各留 8 */
 const ICON_BOX = 68;
 /**
- * 两次点击间隔小于这个数才算「双击」。300ms 是各平台通用的约定 ——
- * 比这宽会把「点一下、过一会儿再点一下」也吞成双击，比这窄则要手指点得飞快
+ * 两次点击间隔小于这个数才算双击。300ms 是各平台通用的约定 ——
+ * 比这宽会把点一下、过一会儿再点一下也吞成双击，比这窄则要手指点得飞快
  */
 const DOUBLE_TAP_MS = 300;
 /** 底部那行说明的高度 */
@@ -68,7 +68,7 @@ export class InventoryPanelView {
     this.bg = this.node.addComponent(Graphics);
 
     this.viewport = uiNode('viewport', this.node, INVENTORY_PANEL_W - PAD * 2, SLOT_H, 0.5, 0.5);
-    // Mask：格子多了要裁掉露出去的部分才能「滚动」
+    // Mask：格子多了要裁掉露出去的部分才能滚动
     const mask = this.viewport.addComponent(Mask);
     mask.type = Mask.Type.GRAPHICS_RECT;
 
@@ -78,11 +78,11 @@ export class InventoryPanelView {
     this.desc = addLabel(this.node, 'desc', '', 18, COLOR.text, 0.5, 0.5);
     this.desc.enableWrapText = true;
     this.desc.lineHeight = 24;
-    // 面板就这么窄，「拼好的新路线图」这种长名字会撑出去 —— 让它自动缩字号
+    // 面板就这么窄，拼好的新路线图这种长名字会撑出去 —— 让它自动缩字号
     this.desc.overflow = Label.Overflow.SHRINK;
     this.desc.node.getComponent(UITransform)!.setContentSize(INVENTORY_PANEL_W - PAD * 2, DESC_H);
 
-    // 拖动滚动。面板本身不接监听 —— 免得把「点格子」也吃掉
+    // 拖动滚动。面板本身不接监听 —— 免得把点格子也吃掉
     this.content.on(Node.EventType.TOUCH_START, (e: { getUILocation(): { y: number } }) => {
       this.dragY = e.getUILocation().y;
       this.dragDistance = 0;
@@ -128,7 +128,7 @@ export class InventoryPanelView {
   refresh(items: InventoryItem[], selectedItemId: string | null, maxTotalH: number): number {
     if (!this.open) return 0;
 
-    // **hidden 的道具不进格子**（第 2 关的「已归位碎片」）
+    // **hidden 的道具不进格子**（第 2 关的已归位碎片）
     const visible = items.filter((item) => !item.hidden);
 
     // 仅在内容、选中态或高度变化时重建，避免每秒刷新打断滚动。
@@ -158,8 +158,8 @@ export class InventoryPanelView {
     this.desc.string = selected ? selected.name : visible.length ? '' : '空的';
     this.desc.node.setPosition(0, -panelH / 2 + PAD + DESC_H / 2, 0);
 
-    // Selection also refreshes the grid; keep the item under the player's finger.
-    // Clamp only when an item disappears or the viewport changes.
+    // 切换选中项也会刷新格子，刷新后应保持玩家手指下的道具位置。
+    // 仅在道具移除或可视区域变化时限制滚动范围。
     this.scrollBy(0);
     this.lastSignature = signature;
     this.lastPanelH = panelH;

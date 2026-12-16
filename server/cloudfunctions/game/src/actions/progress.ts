@@ -2,7 +2,7 @@
  * 关卡进度读写。E 的地图页靠 progress.get / level.list 决定节点是锁定/解锁/通关。
  *
  * 注意：这里没有 progress.nextLevel。
- * 「下一关是哪关」由客户端本地的 LEVEL_ORDER 算（common/LevelConfig.ts），
+ * 下一关是哪关由客户端本地的 LEVEL_ORDER 算（common/LevelConfig.ts），
  * 服务端不再保存关卡顺序，也就不存在两边不一致的问题。
  * 地图节点解锁同理：初始节点 + 已通关关卡的 unlocks 并集，客户端自己推导。
  */

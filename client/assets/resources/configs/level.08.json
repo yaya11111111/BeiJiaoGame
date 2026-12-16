@@ -653,7 +653,8 @@
           "gotoScene": "received",
           "buttonLabel": "接棒",
           "buttonStyle": "fill",
-          "requireText": "尚未收到接力棒。请另一侧进入终点装置特写，从背包选中接力棒，点击右侧绿色区域交棒。"
+          "requireText": "尚未收到接力棒。请另一侧进入终点装置特写，从背包选中接力棒，点击右侧绿色区域交棒。",
+          "successText": "已接收电子接力棒。从背包选中它，再点击“提交终点”。"
         },
         {
           "nodeId": "hs_a_cabinet",

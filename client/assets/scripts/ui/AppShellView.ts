@@ -229,6 +229,7 @@ export class AppShellView extends Component {
   /** 背景音乐：节点挂在 Canvas 下，进关卡时不会被外层隐藏 */
   private introVideo: IntroVideoView | null = null;
   private introActive = false;
+  private guideNextPending = false;
   private bgmSource: AudioSource | null = null;
   private bgmClip: AudioClip | null = null;
   private sfxSource: AudioSource | null = null;
@@ -341,7 +342,7 @@ export class AppShellView extends Component {
   private duoResumeDismissed = false;
   /** 只有在房主点“开始/再玩”时才弹继续进度，不从中途退出回房间时立刻弹 */
   private resumePromptPending = false;
-  /** 点「继续进度」后传给 enterLevel 的那份快照 */
+  /** 点继续进度后传给 enterLevel 的那份快照 */
   private pendingResume: DuoSessionSnapshot | null = null;
   /** 云端存档是否可用（room.sync / room.state 的 hasSave / saveComplete） */
   private cloudSaveAvailable = false;
@@ -360,13 +361,13 @@ export class AppShellView extends Component {
     // 页面背景会延伸到新增区域，顶部栏和主要内容不会再被裁掉。
     view.setDesignResolutionSize(W, H, ResolutionPolicy.FIXED_HEIGHT);
     const cloudReady = initWechatCloud();
-    // wx.cloud may exist even when init() rejects the current AppID or env.
-    // Do not expose a callFunction invoker in that state: login would otherwise
-    // look like a dead button while the real failure stays in the console.
+    // 即使当前应用标识或云环境导致初始化失败，云接口对象仍可能存在。
+    // 初始化失败时不能继续提供云函数调用器，否则登录看起来像按钮没有反应，
+    // 真正的错误却只留在控制台里。
     this.cloudInitFailed = !cloudReady && !!createWechatCloudInvoker();
     const invoker = cloudReady ? createWechatCloudInvoker() : null;
     this.cloudApi = invoker ? new CloudApi(invoker) : null;
-    // 本地数据先于首屏装回来：跨关收藏、上次双人进度、反馈回执都是「关掉还在」的。
+    // 本地数据先于首屏装回来：跨关收藏、上次双人进度、反馈回执都是关掉还在的。
     this.state = applyPlayerLibrary(this.state, loadPlayerLibrary(this.store));
     // 设置项是设备级偏好，重启后要保持（验收 OUT-21）。
     this.state = { ...this.state, settings: loadUiSettings(this.store) };
@@ -403,6 +404,11 @@ export class AppShellView extends Component {
 
   update(dt: number): void {
     this.syncBackgroundMusic();
+    if (this.guideNextPending && !this.introActive && mountedLevelId() === null) {
+      this.guideNextPending = false;
+      const first = MAP_NODES.find(node => node.levelId === 'L01');
+      if (first) { this.setState(selectMapNode(navigateTo(this.state, 'map'), first.nodeId)); this.enterLevel(); }
+    }
     // 邀请按钮 60 秒冷却结束后恢复
     if (this.invitedUntil > 0 && Date.now() >= this.invitedUntil) {
       this.invitedUntil = 0;
@@ -417,8 +423,8 @@ export class AppShellView extends Component {
     // 切到后台就停掉轮询和心跳：微信小游戏在后台没有渲染帧，继续发请求只会
     // 耗电、还可能在回来时一次涌入十几条快照。回前台时 onShow 会补一次。
     if (this.appHidden) return;
-    // WeChat Android may report the correct landscape size on the second tick.
-    // Re-checking here also handles simulator resize and device rotation.
+    // 安卓微信可能到第二帧才返回正确的横屏尺寸。
+    // 在这里重新检查，也能处理模拟器窗口缩放和设备旋转。
     this.syncLayout();
     if (!this.cloudApi || !this.cloudRoom || !this.state.room) return;
     const code = this.state.room.inviteCode;
@@ -1274,7 +1280,7 @@ export class AppShellView extends Component {
 
 
   private drawMapHighlightLabels(nodes: MapNodeView[], x: number, y: number, w: number, h: number): void {
-    // 新底图本身信息很密：只在「选中的关卡」上挂名称气泡，避免 11 个标签把地图盖住。
+    // 新底图本身信息很密：只在选中的关卡上挂名称气泡，避免 11 个标签把地图盖住。
     const selectedId = this.state.selectedNodeId;
     if (!selectedId) return;
     nodes.filter((node) => node.nodeId === selectedId).forEach((node) => {
@@ -1340,9 +1346,9 @@ export class AppShellView extends Component {
   }
 
   /**
-   * The official map is read with the south gate as the origin. These points
-   * are shared by the landmark drawings and the level markers so a marker
-   * cannot drift away when a background building is reflowed.
+   * 校方地图以南门为起点阅读；这里的坐标同时供地标绘制和关卡标记使用，
+   * 让两者始终使用同一套定位依据，
+   * 避免背景建筑重新排布后，关卡标记偏离对应地标。
    */
   private landmarkPointForLevel(levelId: string, frame: MapFrame): Point | null {
     const imagePoint = (nx: number, topY: number): Point => ({
@@ -1719,18 +1725,20 @@ export class AppShellView extends Component {
   }
 
   /**
-   * 从地图进关卡。
-   *
-   * 真正的挂载交给 D 的 `LevelMountView`：关卡节点建在 Canvas 上盖住这一层，
-   * 这一层先被整个藏起来、拆关卡时自动恢复 —— 所以**退出就是回地图**，
-   * 不用另外切页面（进关卡前后 `state.page` 一直是 `map`）。
-   *
-   * 只有通关才解锁地图。单人失败进入复盘页，双人失败回原房间。
+   * 进入关卡的起点：地图或房间确认进入后，先到这里准备本局参数。
+   * 阅读顺序：
+   * 1. 找到选中的关卡，检查是否解锁；双人模式还要确认与房间选关一致。
+   * 2. 检查是否恢复存档；新手关首次进入会先播放介绍视频，结束后重新进入本函数。
+   * 3. 调用 mountLevel()，传入关卡编号、模式、视角、存档以及后续事件的处理回调。
+   * 4. 挂载成功后隐藏外层页面，由关卡组件开始加载配置和显示首屏。
+   * onComplete、onExit 等回调在关卡后续触发相应事件时才执行，进入时不用逐个展开。
+   * 下一步：按 Command 点击下面 const ok = mountLevel(...) 中的 mountLevel，
+   * 跳到 LevelMountView.ts 的 mountLevel()，看关卡节点和组件如何创建。
    */
   private enterLevel(skipIntro = false): void {
     if (this.introActive) return;
     // 没选中的话退回地图上第一个能玩的节点，和 nodeInspector 当年的兜底一致。
-    // 不这么写的话「没选中 → 静默 return」—— 点了没反应，最难查的那种。
+    // 不这么写的话没选中 → 静默 return—— 点了没反应，最难查的那种。
     const nodes = getMapNodes(this.state).filter((node) => node.visible !== false);
     const selected = getSelectedMapNode(this.state)
       ?? nodes.filter((node) => node.state !== 'locked')[0]
@@ -1764,6 +1772,7 @@ export class AppShellView extends Component {
     const ok = mountLevel({
       levelId: selected.levelId,
       autoHintsEnabled: this.state.settings.tutorialEnabled,
+      sfxEnabled: this.state.settings.sfxEnabled,
       // 双人使用房间分配的视角、统一开局时间和轮次标识。
       playMode: this.state.mode === 'duo' ? 'duo' : 'solo',
       roomCode: this.state.mode === 'duo' ? this.state.room?.inviteCode : undefined,
@@ -1791,13 +1800,14 @@ export class AppShellView extends Component {
         const next = completeLevelFromReview(this.state, review, Date.now());
         this.persistLibrary(next.library);
         this.syncLibraryLevel(review.levelId, next.library, review.eggs?.total);
-        // 这一关已经通关，之前留的「保存进度」不再需要
+        // 这一关已经通关，之前留的保存进度不再需要
         this.clearDuoSessionForRoom();
         this.setState(next);
+        if (review.levelId === 'GUIDE' && this.state.mode === 'solo') this.guideNextPending = true;
       },
       onExit: (review) => {
-        // **埋点的口径自己判**：只有「还没打完就退出」才算中途退出；
-        // 结算页上那颗「退出」是「知道了」的意思，不该报。
+        // **埋点的口径自己判**：只有还没打完就退出才算中途退出；
+        // 结算页上那颗退出是知道了的意思，不该报。
         // （挂载层现在无条件回调，见 LevelMountView.onExit 的注释）
         if (review.status === 'playing') {
           this.reportLevelEvent('level:exit', review.levelId);
@@ -1829,7 +1839,7 @@ export class AppShellView extends Component {
         // **双人：中途退出要回房间页，不是地图页。**
         // `enterRoomLevel()` 在挂关卡之前先把 `state.page` 切成了 `'map'`，
         // 所以关卡一拆、外层露出来的就是地图 —— 玩家退出后还得自己绕回房间。
-        // 这里复用结算页那颗「返回房间」的同一套（含「房间已关就回首页」的兜底）。
+        // 这里复用结算页那颗返回房间的同一套（含房间已关就回首页的兜底）。
         //
         // 单人**保持原样**：单人本来就是从地图进来的，退回地图才是对的。
         //
@@ -2156,10 +2166,10 @@ export class AppShellView extends Component {
   }
 
   /**
-   * 按「设置开关 + 前后台」对齐播放状态。
+   * 按设置开关 + 前后台对齐播放状态。
    *
    * 首次自动播放可能被浏览器/小游戏的自动播放策略拦截，`onPageTouchStart`
-   * 会在玩家第一次触摸时再调一次，不额外做「是否已解锁」的状态机。
+   * 会在玩家第一次触摸时再调一次，不额外做是否已解锁的状态机。
    */
   private syncBackgroundMusic(): void {
     const source = this.bgmSource;
@@ -2298,7 +2308,7 @@ export class AppShellView extends Component {
    * 2. 拉 `level.list` 再 `applyCloudLevelList()` 覆盖本地进度 —— 这是**活 bug**：
    *    它会把 unlockedProgress 整个换成服务端的，而服务端的种子如果落后
    *    （现在就是这样：缺 L07~L09，且 unlocks 是旧节点 id，认不出的会被过滤掉），
-   *    刚解锁的节点会当场消失，地图看起来像「通关了但没解锁」。
+   *    刚解锁的节点会当场消失，地图看起来像通关了但没解锁。
    *
    * 而这件事本身也是多余的：`completeLevel()` 用的 `review.unlockedNodeIds`
    * 和服务端 `unlocks` 同源（都来自关卡配置），本地应用一次就够了。
@@ -2970,7 +2980,7 @@ export class AppShellView extends Component {
     this.profileNameInput(profileX + 180, profileY + 202, 280);
     this.button('保存昵称', profileX + profileW - 68, profileY + 202, 116, 42, () => this.saveProfile(), C.blueDeep, C.white);
     if (this.profileNoticeText) this.text(this.profileNoticeText, profileX + 32, profileY + 148, 13, C.blueDeep, 420, 'LEFT');
-    // 「退出账户」挪到卡片右上角，把底部让给记录 / 反馈两个入口。
+    // 退出账户挪到卡片右上角，把底部让给记录 / 反馈两个入口。
     this.textButton('退出账户', profileX + profileW - 70, profileY + profileH - 42, 112, 30, () => this.signOut(), C.coral, new Color(255, 240, 237, 255));
     this.button('个人记录', profileX + 132, profileY + 78, 186, 44, () => this.openRecords(), C.white, C.ink);
     this.button('意见反馈', profileX + 336, profileY + 78, 186, 44, () => this.openFeedback('settings'), C.blueDeep, C.white);
@@ -3524,7 +3534,7 @@ export class AppShellView extends Component {
    * 正常路径根本走不到这里 —— `enterLevel()` 会直接挂 D 的关卡。只有场景里
    * 找不到 Canvas 节点时才落回来，说清楚缺什么。
    *
-   * 这里原来放着「模拟通关并解锁下一站」的按钮（写死 286 秒），已删掉：
+   * 这里原来放着模拟通关并解锁下一站的按钮（写死 286 秒），已删掉：
    * 真正的通关走 `mountLevel` 的 onComplete。
    */
   private drawLevelBridge(): void {
@@ -4290,9 +4300,9 @@ export class AppShellView extends Component {
     this.roundRect(this.root!, 42, 42, x + 22, y + 28, color, C.ink, 12);
     this.text(icon, x + 43, y + 49, 24, C.ink, 42, 'CENTER', true);
     this.text(title, x + 82, y + 49, 19, C.ink, 98, 'LEFT', true);
-    // The card is a visual panel, so it needs a transparent hit target above it.
-    // Without this node the three homepage cards look like buttons but have no
-    // TOUCH_END listener.
+    // 卡片只负责绘制外观，需要在上面覆盖一个透明的触摸节点。
+    // 缺少这个节点时，首页的三张卡片虽然看起来像按钮，
+    // 却没有触摸结束事件的监听器，点击不会触发操作。
     this.button('', x + 100, y + 47.5, 200, 95, onClick, new Color(0, 0, 0, 0), C.white, false);
   }
 
