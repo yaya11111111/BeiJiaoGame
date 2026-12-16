@@ -481,7 +481,7 @@ export async function sync(params: any, ctx: ApiContext) {
   const patch: Record<string, any> = {}
   let players = room.players
 
-  // ① 在线状态 + 我的 lastSeenAt。关闭的房间只读不写：写了也没人看，纯浪费写配额。
+  // 一、在线状态 + 我的 lastSeenAt。关闭的房间只读不写：写了也没人看，纯浪费写配额。
   if (room.status !== 'closed') {
     let changed = false
     players = room.players.map((p) => {
@@ -499,7 +499,7 @@ export async function sync(params: any, ctx: ApiContext) {
     if (changed) patch.players = players
   }
 
-  // ② 可玩交集：15 秒缓存。这是原来最贵的一步 —— 每人一次 progress 查询，
+  // 二、可玩交集：15 秒缓存。这是原来最贵的一步 —— 每人一次 progress 查询，
   //    room.sync 是 1 秒级的，不缓存等于把省下的调用次数从读次数上还回去。
   const key = players.map((p) => p.openid).sort().join('|')
   let playable: string[]
@@ -531,7 +531,7 @@ export async function sync(params: any, ctx: ApiContext) {
     await db.collection(C.rooms).doc(code).update({ data: patch })
   }
 
-  // ③ 多取一条用来判断「后面还有没有」，比 event.pull 用 length >= 200 去猜准
+  // 三、多取一条用来判断「后面还有没有」，比 event.pull 用 length >= 200 去猜准
   const [res, saved] = await Promise.all([
     db
       .collection(C.events)
@@ -539,7 +539,7 @@ export async function sync(params: any, ctx: ApiContext) {
       .orderBy('seq', 'asc')
       .limit(SYNC_PAGE_LIMIT + 1)
       .get(),
-    // ④ 存档探测：只有房间页用得上，进关卡后跳过这一次 saves 查询
+    // 四、存档探测：只有房间页用得上，进关卡后跳过这一次 saves 查询
     room.status === 'playing'
       ? Promise.resolve({ hasSave: false, saveComplete: false })
       : peekSave({ ...room, players }, effectiveLevelId),

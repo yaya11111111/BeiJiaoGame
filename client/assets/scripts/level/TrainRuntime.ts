@@ -52,12 +52,12 @@ export function parseTrainSnapshot(value: unknown): TrainSnapshot | null {
     eightChecked: s.eightChecked, phase: s.phase, route: s.route, routeTime: s.routeTime, running: s.running };
 }
 function initial(revision = 0): TrainSnapshot {
-  return { version: 1, revision, a: false, b: false, c: false, d: false,
+  return { version: 1, revision, a: false, b: false, c: false, d: false,//A、B、C、D 灯都先设为白色：false
     eightChecked: false, phase: 'round1', route: null, routeTime: 0, running: false };
 }
 /** 逻辑独立于 Cocos。动画结束、检测灯和暂停都由同一条路线的时间轴决定。 */
 export class TrainRuntime {
-  private state = initial();
+  private state = initial();//跳转
   snapshot(): TrainSnapshot { return { ...this.state }; }
   restore(snapshot: TrainSnapshot): void { this.state = { ...snapshot }; }
   reset(): void { this.state = initial(this.state.revision + 1); }
