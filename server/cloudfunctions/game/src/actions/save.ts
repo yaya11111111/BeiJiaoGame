@@ -1,13 +1,13 @@
 /**
  * 双人关卡存档（FR-15）—— 保存退出 / 读取存档。
  *
- * 和「断线重连」是两件事，别混：
+ * 和断线重连是两件事，别混：
  * - 断线重连：房间还在，客户端本地内存里就有进度，第 8 周走 E 的本地快照。
- * - **本文件：跨会话存档**。房间随时可能因为「房主退出即关房」而消失，
+ * - **本文件：跨会话存档**。房间随时可能因为房主退出即关房而消失，
  *   所以存档的键**绝不能含 roomCode**，否则房间一关存档就没了。
  *
  * 索引键 = pairKey（两个 openid 排序后拼） + levelId。
- * 房间只用来查「本局参与者是谁」（`rooms.sessionPlayers`），不参与存档的键。
+ * 房间只用来查本局参与者是谁（`rooms.sessionPlayers`），不参与存档的键。
  */
 
 import { createHash } from 'node:crypto'
@@ -69,11 +69,11 @@ async function resolvePair(params: any, ctx: ApiContext): Promise<string> {
   let openids = sessionOpenids(room as RoomDoc)
 
   // 缺陷 T7（2026-11-19）：未开局的房间没有 sessionPlayers 快照，pairKey 是从
-  // players 现算的。「先存档、后有人退出」这条路上键会从 `A_B` 漂成 `B`，
+  // players 现算的。先存档、后有人退出这条路上键会从 `A_B` 漂成 `B`，
   // 存档就再也读不回来了（房主先走时尤其必然发生）。
   //
-  // room.leave 里也在冻结快照，但那只能救「先走、后存」的顺序；
-  // 这里是「先存」的兜底：第一次有人存档时就把这两人定下来。
+  // room.leave 里也在冻结快照，但那只能救先走、后存的顺序；
+  // 这里是先存的兜底：第一次有人存档时就把这两人定下来。
   // 冻结后 pairKey 恒定，之后谁退出、按什么顺序退出都不影响。
   if ((!Array.isArray(room.sessionPlayers) || room.sessionPlayers.length < 2) && openids.length >= 2) {
     const snapshot = openids.slice().sort()

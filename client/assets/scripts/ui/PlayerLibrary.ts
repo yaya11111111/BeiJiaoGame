@@ -120,7 +120,7 @@ export function mergePlayerLibraries(local: PlayerLibrary, remote: PlayerLibrary
 /**
  * 把一次通关的战利品并进图鉴。
  *
- * **hidden 的道具不收**：那是关卡内部的中间件（第 2 关「已归位碎片」），
+ * **hidden 的道具不收**：那是关卡内部的中间件（第 2 关已归位碎片），
  * 玩家从没在背包里见过，收进图鉴只会让人困惑。
  */
 export function mergeCollectedClues(
@@ -150,7 +150,7 @@ export function mergeCollectedClues(
  * 把一次结算里的彩蛋结果并进图鉴。
  *
  * `summary` 为 undefined / total 为 0 时原样返回 —— D 还没配彩蛋的关不会被
- * 画成「0/0」，地图和结算页据此显示「本关暂未配置」。
+ * 画成0/0，地图和结算页据此显示本关暂未配置。
  */
 export function mergeEggDiscoveries(
   library: PlayerLibrary,

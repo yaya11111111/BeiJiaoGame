@@ -29,7 +29,7 @@ export interface RevealOverlayConfig {
   fadeSec?: number;
   /**
    * 淡入后停留多久再自动淡出（秒）。**不填 = 一直留着**（路灯、显影）；
-   * 哭脸这类「看一眼就散」的彩蛋用它，且不会被读档恢复重播。
+   * 哭脸这类看一眼就散的彩蛋用它，且不会被读档恢复重播。
    */
   autoHideSec?: number;
   /** 淡入结束后的目标场景，必须属于本视角；与立即切换的 gotoScene 互斥。 */
@@ -202,7 +202,7 @@ export interface ViewConfig {
    * 场景 id 只需要在本视角内唯一，命名随游戏逻辑走（`fork1`、`fork1_left`…）。
    */
   scenes?: Record<string, SceneConfig>;
-  /** 多场景视角：进关卡 / 「再来一次」后先显示哪个场景 */
+  /** 多场景视角：进关卡 / 再来一次后先显示哪个场景 */
   initialScene?: string;
   hotspots: HotspotConfig[];
 }
@@ -305,7 +305,7 @@ export interface EggConfig {
   /** 配了就必须和 nodeId 所在视角一致；不配 = 不校验（沿用热点自己的视角） */
   viewId?: ViewId;
   /**
-   * 只在「对这个热点使用这件道具但被拒绝」时触发（第 1 关的红章哭脸）。
+   * 只在对这个热点使用这件道具但被拒绝时触发（第 1 关的红章哭脸）。
    * 配了它，正常成功操作**不会**触发这枚彩蛋。
    */
   triggerItem?: string;
@@ -321,7 +321,7 @@ export interface EggConfig {
   /** 可重复播放的连点短动画，发现记录仍按个人去重。 */
   tapAnimation?: EggTapAnimationConfig;
   /**
-   * 「点一次随机二选一」（L03 正门）：首次点击按 `seed + 关卡 + 节点` 决定结果，
+   * 点一次随机二选一（L03 正门）：首次点击按 `seed + 关卡 + 节点` 决定结果，
    * 之后不再重抽。双人靠同一个 roomCode 当 seed，两端结果一致。
    */
   door?: EggDoorConfig;
@@ -358,9 +358,9 @@ export interface EggGlowConfig {
 }
 
 export interface EggDoorConfig {
-  /** 抽到「纸条」时放进背包的道具 id */
+  /** 抽到纸条时放进背包的道具 id */
   noteItem: string;
-  /** 抽到「人物」时在门上浮现的叠图 */
+  /** 抽到人物时在门上浮现的叠图 */
   characterOverlay: RevealOverlayConfig;
 }
 

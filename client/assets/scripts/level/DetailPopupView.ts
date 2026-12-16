@@ -9,7 +9,7 @@ import type { DetailAnimation } from '../common/LevelTypes';
 
 /** 图片占屏幕尺寸的最大比例，预留边距以明确图片边界。 */
 const MAX_AREA_RATIO = 0.8;
-/** 「点击任意处关闭」那行提示离屏幕底边的距离 */
+/** 点击任意处关闭那行提示离屏幕底边的距离 */
 const CLOSE_MARGIN_BOTTOM = 44;
 
 export type FrameLoader = (assetKey: string, onDone: (frame: SpriteFrame | null) => void) => void;

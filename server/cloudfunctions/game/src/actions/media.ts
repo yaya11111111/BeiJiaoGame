@@ -235,7 +235,7 @@ export async function auditImage(params: any, ctx: ApiContext) {
       try {
         await db.collection(C.mediaAudits).doc(approvedMediaDocId(approvedFileID)).remove()
       } catch (_removeError) {
-        // The ticket remains non-usable; a stale approval index cannot pass fileID verification.
+        // 票据仍保持不可用状态；过期的审核索引无法通过文件标识校验。
       }
     }
     await deleteCloudFile(fileID)

@@ -159,7 +159,7 @@ export interface PlayerStats {
  * 失败结算（D 的 `LevelReview.status === 'failed'`）。
  *
  * 失败**不记通关进度**，只留一份复盘数据给结算页：结果、用时、失败原因、
- * 沿途已经拿到的线索。D 的失败层留在关卡里让玩家选择「再来一次 / 退出」，
+ * 沿途已经拿到的线索。D 的失败层留在关卡里让玩家选择再来一次 / 退出，
  * 玩家退出后才回到 E 的失败结算页。
  */
 export interface LevelFailureSummary {
@@ -623,7 +623,7 @@ export function getMapNodes(state: AppState): MapNodeView[] {
     const completed = state.completedLevelIds.indexOf(node.levelId) >= 0;
     const unlocked = state.unlockedProgress.indexOf(node.nodeId) >= 0;
     // 彩蛋总数来自关卡结算带回来的 `LevelReview.eggs`（D 还没实现）；
-    // 没配置彩蛋的关保持 0/0，界面显示「本关暂未配置」，不再假装 1/1。
+    // 没配置彩蛋的关保持 0/0，界面显示本关暂未配置，不再假装 1/1。
     const eggTotal = eggTotalForLevel(state.library, node.levelId);
     return {
       ...node,
@@ -747,7 +747,7 @@ export function completeLevelFromReview(state: AppState, review: LevelReview, co
 
 /**
  * 失败结算：只更新复盘数据，**不动通关进度、最好用时、解锁节点**。
- * 关卡里如果不退出而是直接「再来一次」，这份数据会在下次失败时被覆盖。
+ * 关卡里如果不退出而是直接再来一次，这份数据会在下次失败时被覆盖。
  */
 export function recordFailure(
   state: AppState,

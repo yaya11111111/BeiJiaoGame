@@ -55,10 +55,10 @@ export interface RoomDoc {
   /**
    * 本局已经结算过的那一次 `startedAt`（2026-11-19 新增，对应缺陷 T9）。
    *
-   * 双人局里两端都可能各上报一次通关，而「一局只结算一次」是必须的：
+   * 双人局里两端都可能各上报一次通关，而一局只结算一次是必须的：
    * 不拦的话 `clearedAt` 会被后一次刷掉、搭档档案的 playCount 会翻倍、
    * 结算事件也会冒两条。用 startedAt 而不是布尔值，是因为换关/重开都会把
-   * startedAt 归零重算，同一个字段自然就区分了「新的一局」。
+   * startedAt 归零重算，同一个字段自然就区分了新的一局。
    */
   clearedRunAt?: number
   players: RoomPlayer[]
@@ -106,7 +106,7 @@ export interface UserDoc {
    *
    * `nicknameAuditVersion === 1` 表示这条昵称已经通过当前版本的微信
    * `msgSecCheck`。老数据没有这两个字段，`auth.login` / `auth.profile`
-   * 会补审一次再写回；不补标记的话，改审核口径时无法区分「审过的」和「没审过的」。
+   * 会补审一次再写回；不补标记的话，改审核口径时无法区分审过的和没审过的。
    */
   nicknameAuditVersion?: number
   nicknameAuditedAt?: number
@@ -128,7 +128,7 @@ export type PuzzleAnswer = string[] | Record<string, string>
  * 由 server/seeds/build-seed.js 从客户端关卡配置自动生成，字段一一对应：
  * - clue 的键是 nodeId，值是客户端配置里 inspect 热点的 text
  * - unlocks 就是客户端配置里的 rewards.progress（通关后解锁的地图节点 id 列表）
- * - 没有 puzzle 的关是「操作通关」（某个 use 热点 completes），服务端不判题，
+ * - 没有 puzzle 的关是操作通关（某个 use 热点 completes），服务端不判题，
  *   通关由客户端完成后调 level.submit 上报，服务端采信并落库
  */
 export interface LevelDoc {
@@ -168,14 +168,14 @@ export interface LevelDoc {
  * **v3.9 起两种粒度**：
  * - 单人榜：一人 · 一关 一条，`_id` = `${openid}_${levelId}_solo`（见 db.scoreId）
  * - 双人榜：**一队 · 一关 一条**，`_id` = `duo_<sha256(pairKey+levelId)>`（见 db.duoScoreId），
- *   成员看 `openids`，不再一人一条 —— 否则同一局会出「A 搭档 B」「B 搭档 A」两行，
+ *   成员看 `openids`，不再一人一条 —— 否则同一局会出A 搭档 BB 搭档 A两行，
  *   `rank` / `total` / `mine` 全都算错。
  *
  * 判定双人记录的唯一依据是 **`openids` 字段存在**：v3.9 之前的旧双人记录是
  * 一人一条、没有 `openids`，查榜时用 `openids: _.exists(true)` 把它们挡在榜外。
  *
  * 注意 `timeMs` 是**这一局**的用时，和 progress.bestTimeMs 不是一回事：
- * 后者服务「我的记录」和关卡列表，两者不要合并。
+ * 后者服务我的记录和关卡列表，两者不要合并。
  */
 export interface ScoreDoc {
   _id: string
@@ -215,7 +215,7 @@ export interface PartnerDoc {
   /** 共同通关过的关卡，按先后顺序去重 */
   clearedLevels: string[]
   clearedCount: number
-  /** 一起结算过的局数。本期只统计「通关」的局，没通关的局不计（见 partner.list 注释） */
+  /** 一起结算过的局数。本期只统计通关的局，没通关的局不计（见 partner.list 注释） */
   playCount: number
   /** 每关最佳合作记录，只留更好的那一次 */
   bestRecords: Record<string, { timeMs: number; score: number; clearedAt: number }>

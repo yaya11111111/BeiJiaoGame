@@ -13,10 +13,10 @@
  * 记录粒度（v3.9 定）：
  * - 单人榜：一条记录 = 一人 · 一关，`_id` 固定拼，重玩更好就覆盖；
  * - 双人榜：一条记录 = **一队 · 一关**，`_id` 由 pairKey 摘要生成。
- *   早期是「一人一条」，同一局会出「A 搭档 B」「B 搭档 A」两行，
+ *   早期是一人一条，同一局会出A 搭档 BB 搭档 A两行，
  *   `rank` / `total` / `mine` 全是玩家口径而不是队伍口径，所以改成了按队聚合。
  *
- * 因此两个榜查询期都不用去重，`total` 就是「有多少人 / 有多少队」。
+ * 因此两个榜查询期都不用去重，`total` 就是有多少人 / 有多少队。
  */
 
 import { C, db, getDoc, scoreId } from '../shared/db'
@@ -48,7 +48,7 @@ async function countBetter(  base: Record<string, any>,
   clearedAt: number,
 ): Promise<number> {
   // 拆成两条 count 而不是 `_.or`：or 的组合语法在老版本 SDK 上行为不一致，
-  // 而且「用时更短」和「同用时更早」两个条件各自都能吃到同一个复合索引。
+  // 而且用时更短和同用时更早两个条件各自都能吃到同一个复合索引。
   const [faster, sameTimeEarlier] = await Promise.all([
     db.collection(C.scores).where({ ...base, timeMs: db.command.lt(timeMs) }).count(),
     db.collection(C.scores).where({ ...base, timeMs, clearedAt: db.command.lt(clearedAt) }).count(),
@@ -61,7 +61,7 @@ async function countBetter(  base: Record<string, any>,
  *
  * 双人榜多一个 `openids: _.exists(true)` —— 不是多余的保险：
  * v3.9 之前双人成绩是**一人一条**、没有 `openids` 字段，如果不过滤，
- * 同一局的老数据会以「A 搭档 B」「B 搭档 A」两行混进新榜，`total` 也会虚高。
+ * 同一局的老数据会以A 搭档 BB 搭档 A两行混进新榜，`total` 也会虚高。
  * 单人榜不用过滤（单人记录从来都是一人一条）。
  */
 function boardFilter(base: { levelId: string; mode: 'solo' | 'duo' }): Record<string, any> {
@@ -86,10 +86,10 @@ function membersOf(row: ScoreDoc): string[] {
  *
  * 入参 `{ levelId, mode, limit }`，出参
  * `{ levelId, mode, total, list[], mine, scoreRuleVersion }`。
- * `mine` 即使不在前 N 也照给，客户端才能固定在底部显示「我的名次」。
+ * `mine` 即使不在前 N 也照给，客户端才能固定在底部显示我的名次。
  *
  * **v3.9 起双人榜是一队一条**：每行带 `players: [{ nickname, avatarUrl, isMe }]`，
- * 客户端直接渲染成「A / B」，`rank` / `total` / `mine` 全部是队伍口径。
+ * 客户端直接渲染成A / B，`rank` / `total` / `mine` 全部是队伍口径。
  * 平级的 `nickname` / `avatarUrl` 仍然保留（取队首），只是为了不打断旧客户端 ——
  * 旧逻辑会丢弃空昵称条目，删字段风险太大。
  */
@@ -142,7 +142,7 @@ export async function level(params: any, ctx: ApiContext) {
     const head = players[0]
     return {
       rank: index + 1,
-      // 兼容字段：取队首。双人榜请改用 players 渲染「A / B」
+      // 兼容字段：取队首。双人榜请改用 players 渲染A / B
       nickname: head ? head.nickname : NICKNAME_FALLBACK,
       avatarUrl: head ? head.avatarUrl : '',
       players,
@@ -153,7 +153,7 @@ export async function level(params: any, ctx: ApiContext) {
   })
 
   // 自己这一条：单独取，因为大概率不在前 N 里。
-  // 双人榜「我的成绩」= 我参与过的队记录里最快的那条（我可能和不同人打过同一关）
+  // 双人榜我的成绩= 我参与过的队记录里最快的那条（我可能和不同人打过同一关）
   let mineDoc: ScoreDoc | null = null
   if (mode === 'duo') {
     const mineRes = await db
@@ -182,7 +182,7 @@ export async function level(params: any, ctx: ApiContext) {
       rank,
       score: typeof mineDoc.score === 'number' ? mineDoc.score : 0,
       timeMs: mineDoc.timeMs,
-      // 只表示「有没有落在这次返回的 list 里」，客户端据此决定要不要高亮
+      // 只表示有没有落在这次返回的 list 里，客户端据此决定要不要高亮
       inTop: rank <= limit && rank <= total,
     }
   }
@@ -198,7 +198,7 @@ export async function level(params: any, ctx: ApiContext) {
 }
 
 /**
- * 某一条成绩的名次（1 起）。给 `level.submit` 用 —— 结算页要显示「本关第 N 名」，
+ * 某一条成绩的名次（1 起）。给 `level.submit` 用 —— 结算页要显示本关第 N 名，
  * 顺手算一次比让客户端再打一次 `rank.level` 便宜。
  *
  * 注意：必须在成绩**落库之后**调用，否则 count 出来的名次会少算自己这一条。

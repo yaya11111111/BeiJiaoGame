@@ -7,7 +7,7 @@
  *   Property 'node' does not exist on type 'LevelView'
  * 看起来像代码坏了，其实只是没打开过编辑器。
  *
- * 更糟的是 README 里对 TS2307 的建议是「先看文件命名跟没跟上 View.ts 约定」——
+ * 更糟的是 README 里对 TS2307 的建议是先看文件命名跟没跟上 View.ts 约定——
  * 那会把人往错的方向引。所以在这里先把话说清楚，再让 tsc 跑。
  */
 

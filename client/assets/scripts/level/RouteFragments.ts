@@ -63,7 +63,7 @@ export function routePieceFits(dx: number, dy: number, width: number, height: nu
 }
 
 
-/** Merge the team's collected route clues without overwriting either player's history. */
+/** 合并队伍收集的线路线索，保留双方各自已有的收集历史。 */
 export function mergeRouteBook(store: KeyValueStore, incoming: RouteBookState): void {
   const current = readRouteBook(store);
   const fragments = ROUTE_FRAGMENTS.filter(id => current.fragments.indexOf(id) >= 0 || incoming.fragments.indexOf(id) >= 0);

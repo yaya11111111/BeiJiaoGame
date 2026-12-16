@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
  *
  * 真实关卡会随 A/B 的设计一直改（文案、触点、答案、机制），拿它们当夹具的话
  * 每次设计变更都会崩一批引擎测试，久而久之就没人敢改设计了。
- * 夹具只覆盖机制，不跟着剧情走。真实关卡的「能不能被解析」另有 smoke 测试。
+ * 夹具只覆盖机制，不跟着剧情走。真实关卡的能不能被解析另有 smoke 测试。
  */
 function loadFixture(file: string) {
   return parseLevelConfig(JSON.parse(readFileSync(resolve(here, './fixtures', file), 'utf8')));
@@ -23,8 +23,8 @@ function loadFixture(file: string) {
 /**
  * 从现成的关卡派生一个改了 puzzle 的配置。
  *
- * 默认把 requiredItems 清掉：下面这些用例关心的是「怎么判」和「答错怎么罚」，
- * 不想每次都被「道具没凑齐，交不了」拦在判定之前。
+ * 默认把 requiredItems 清掉：下面这些用例关心的是怎么判和答错怎么罚，
+ * 不想每次都被道具没凑齐，交不了拦在判定之前。
  */
 function withPuzzle(base: LevelConfig, puzzle: Partial<PuzzleConfig>): LevelConfig {
   // puzzle 现在是可选的（有的关卡靠 completes 热点通关），这里只对带 puzzle 的夹具用。
@@ -43,7 +43,7 @@ const useConfig = loadFixture('level.use.json');
 /** 一关多个输入门：密码门 + 道具门 + 操作通关（没有 puzzle） */
 const gateConfig = loadFixture('level.gate.json');
 
-/** 记录一个 runtime 广播出来的所有事件，用来断言「广播了什么」和「没广播什么」。 */
+/** 记录一个 runtime 广播出来的所有事件，用来断言广播了什么和没广播什么。 */
 function recordEvents(runtime: LevelRuntime) {
   const events: { name: string; payload: unknown }[] = [];
   const names: (keyof LevelEvents)[] = [
@@ -261,7 +261,7 @@ describe('第 1 关 —— 顺序敏感的路线重建', () => {
     runtime.click('hs_b_submit');
     runtime.click('hs_b_submit');
 
-    // 需求要求「服务端只向玩家发送当前视角需要的线索，避免另一视角的完整答案直接出现在客户端」
+    // 需求要求服务端只向玩家发送当前视角需要的线索，避免另一视角的完整答案直接出现在客户端
     for (const payload of [...rec.of('answer:wrong'), ...rec.of('level:failed')]) {
       const serialized = JSON.stringify(payload);
       expect(serialized).not.toContain('"road_north"');
@@ -773,7 +773,7 @@ describe('在装置上使用道具（action: use）', () => {
   });
 
   it('道具门：背包里没选中东西 → 只把 prompt 说出来，不判定', () => {
-    // 2026-10-10 起道具门不再弹「挑一件东西」的面板：玩家先在左下角背包里选中
+    // 2026-10-10 起道具门不再弹挑一件东西的面板：玩家先在左下角背包里选中
     // 一件，再点装置。没选就只把 prompt 送进对话框，让他知道这里要用东西
     const runtime = opened();
     expect(runtime.click('hs_a_magnet')).toEqual({
@@ -1006,7 +1006,7 @@ describe('一关里的多个输入门：密码门 / 道具门 / 操作通关', (
     // 重绘时才会被刷成显示。而点 use 热点这条路，运行时是提前 return 的 ——
     // 不发 state:changed。这个项目 10 关又都没有倒计时/答错惩罚，
     // tick 不会广播。两边一凑，就必须由 openCodeGate 自己刷一次可见性，
-    // 少刷那一下的后果是「点密码门永远弹不出键盘」（真踩过，2026-09-27）。
+    // 少刷那一下的后果是点密码门永远弹不出键盘（真踩过，2026-09-27）。
     //
     // 将来要是给 use 热点也加广播，这条会红 —— 那时回去把 LevelView.openCodeGate
     // 里那行 refreshInputVisibility 的注释一起改掉，别让它变成一个没人懂为什么的调用。

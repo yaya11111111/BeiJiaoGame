@@ -1,5 +1,5 @@
 /**
- * 双人关卡「保存并退出」的本地进度快照（FR-15 的 E 侧）。
+ * 双人关卡保存并退出的本地进度快照（FR-15 的 E 侧）。
  *
  * 保存 D 的局内快照与已用时，继续同一轮时交给 mountLevel.resume。
  * 换关或重开后，旧快照失效。这里只处理本机保存，不代替服务端存档。
@@ -67,7 +67,7 @@ export function clearDuoSession(store: KeyValueStore, roomCode: string): void {
  * 这份快照能不能给当前房间用。
  *
  * 三个都要对上：房间码、关卡、以及**保存时的那一轮 `startedAt`**。
- * 房主重新点「开始游戏」后 `startedAt` 会变，旧进度就自动失效 —— 不然玩家会拿
+ * 房主重新点开始游戏后 `startedAt` 会变，旧进度就自动失效 —— 不然玩家会拿
  * 上一局的进度去接新一轮。
  */
 export function isDuoSessionForRoom(session: DuoSessionSnapshot | null, room: DuoSessionRoomLike): boolean {

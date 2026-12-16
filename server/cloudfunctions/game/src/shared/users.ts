@@ -1,7 +1,7 @@
 /**
  * users 集合的批量读取工具。
  *
- * 抽出来是因为榜单和搭档档案都要「一次查一批昵称头像」：
+ * 抽出来是因为榜单和搭档档案都要一次查一批昵称头像：
  * 按行 `getDoc` 的话 Top 50 就是 50 次读，而云开发的读次数是要算配额的。
  */
 
@@ -20,7 +20,7 @@ const CHUNK = 100
  *
  * **必须分批**：v3.9 双人榜一队一行、每行两个人，`limit=100` 时会一次要 200 个
  * openid。写死 `.limit(100)` 等于把后一半的人丢掉，那些行的昵称会静默变成
- * `神秘玩家` —— 榜上看着「有人但没名字」，极难排查。
+ * `神秘玩家` —— 榜上看着有人但没名字，极难排查。
  */
 export async function loadProfiles(openids: string[]): Promise<Record<string, UserDoc>> {
   const unique = Array.from(new Set(openids.filter((id) => typeof id === 'string' && id !== '')))

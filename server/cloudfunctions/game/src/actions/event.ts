@@ -2,14 +2,14 @@
  * 房间内事件：发布、增量拉取、埋点上报。
  *
  * 同步方案的取舍（C 在这里拍的板）：
- *   不用数据库的 watch 实时推送，改用「客户端每 1 秒轮询 event.pull」。
+ *   不用数据库的 watch 实时推送，改用客户端每 1 秒轮询 event.pull。
  *   理由：
  *     1. watch 受集合权限、连接数、切后台断连影响，出问题很难排查；
  *     2. 轮询和断线重连可以共用同一套 sinceSeq 逻辑，代码只有一份；
  *     3. 点击解谜对延迟不敏感，1 秒以内完全够。
  *   以后若真觉得慢，可以把定时轮询换成推送，客户端拿到的还是同一份数据，不用改。
  *
- * events 表是「只追加」的：写完不改不删，所以天然不会有两个人互相覆盖的问题。
+ * events 表是只追加的：写完不改不删，所以天然不会有两个人互相覆盖的问题。
  */
 
 import { C, db, getDoc, nextSeq, now } from '../shared/db'
@@ -32,7 +32,7 @@ const EVENT_PAYLOAD_KEYS: Record<string, string[]> = {
   reveal: ['nodeId', 'levelId', 'runId'],
   scene: ['viewId', 'sceneId', 'levelId', 'runId'],
   // 线路拼图（L04/L06/L07）：双人共享残片与拼合进度，是本轮新增的唯一事件类型。
-  // 字段固定为「谁 + 持有哪些残片 + 拼到几片 + 拼图面板是否打开」，
+  // 字段固定为谁 + 持有哪些残片 + 拼到几片 + 拼图面板是否打开，
   // 客户端 LevelView.sendRouteBook 发出的形状即此，不接受其它字段。
   routeBook: ['viewId', 'fragments', 'collected', 'assembled', 'active', 'levelId', 'runId'],
   result: ['status', 'elapsedSec', 'failureReason', 'levelId', 'runId'],
@@ -153,8 +153,8 @@ export async function publish(params: any, ctx: ApiContext) {
  * events 文档 → 客户端事件。
  *
  * **`event.pull` 和 `room.sync` 共用这一份映射**：两边都在往外吐事件，
- * 各写一份的话，某天给 payload 加字段时只改了一边，客户端就会按「走的是哪个
- * 接口」看到两种形状 —— 这类漂移排查起来极慢，所以只留一处。
+ * 各写一份的话，某天给 payload 加字段时只改了一边，客户端就会按走的是哪个
+ * 接口看到两种形状 —— 这类漂移排查起来极慢，所以只留一处。
  */
 export function toEventItem(e: any) {
   return {
@@ -200,7 +200,7 @@ export async function pull(params: any, ctx: ApiContext) {
 
   const list: any[] = (res && res.data) || []
 
-  // lastSeq 必须是「本页最后一条事件的 seq」，不能用房间全局的 lastSeq：
+  // lastSeq 必须是本页最后一条事件的 seq，不能用房间全局的 lastSeq：
   // 如果事件超过一页（PULL_LIMIT），全局值会让客户端把没拉到的中间事件跳过去
   const lastSeq = list.length > 0 ? list[list.length - 1].seq : sinceSeq
 

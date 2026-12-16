@@ -1,6 +1,20 @@
 /**
- * Cocos 关卡适配层：展示 Runtime 状态并转发输入，规则与计时由 Runtime 处理。
+ * Cocos 关卡适配层：展示运行时状态并转发输入，规则与计时由运行时处理。
  * 热点使用 mapRectIntoBox 换算原图坐标；本文件通过 typecheck:view 检查。
+ *
+ * 从进入关卡开始，可按下面的调用顺序阅读：
+ * ① 外层 AppShellView.enterLevel() → LevelMountView.mountLevel() 创建并配置本组件。
+ * ② 引擎调用 start() → buildShell() 建界面 → loadConfig() 加载并校验关卡配置。
+ * ③ 配置成功 → mount() 创建 LevelRuntime、安装事件监听 → applyState() 接收首屏状态。
+ * ④ applyState() → renderView()：普通场景异步换背景；第七关线路视角使用 TrainView。
+ *    图片返回后布局背景、syncHotspots() 建热点、refreshHud() 更新控件并恢复已完成叠图。
+ * ⑤ 点击热点 → onHotspotClick() → LevelRuntime.click()；按结果弹特写或打开输入面板。
+ *    面板确认再接运行时的使用/提交方法，成功事件负责动画，状态事件负责刷新场景。
+ * ⑥ 切视角或点返回 → 运行时 switchView()/goToScene() → applyState() → renderView()。
+ *    当前视角、场景和背包的事实都以运行时为准，界面只转发操作并展示结果。
+ * ⑦ update() 每帧推进运行时与列车；成功事件 → onLevelSuccess()，失败事件 → notifyFinish()。
+ * ⑧ notifyFinish() → LevelMountView.reportResult() → 外层结算回调；收尾展示后卸载组件。
+ *    onDestroy() 取消异步副作用并释放资源；下一关由外层页面决定何时重新 mountLevel()。
  */
 
 import {
@@ -145,18 +159,18 @@ const DIALOG_MARGIN_BOTTOM = 16;
 const CORNER_COLUMN_W = 132;
 
 /**
- * 左上角那一列：第一行是「会变的数字」（倒计时 / 剩余次数），第二行才是提示按钮。
- * 这两个数决定两行之间的间距 —— 数字那行按 22 号字量，留一点余量给「⏱ 2:59」这种长串。
+ * 左上角那一列：第一行是会变的数字（倒计时 / 剩余次数），第二行才是提示按钮。
+ * 这两个数决定两行之间的间距 —— 数字那行按 22 号字量，留一点余量给⏱ 2:59这种长串。
  */
 const STATUS_LINE_H = 32;
 const STATUS_GAP = 6;
 
-/** 右上角那个圆形「切换视角」按钮的直径 */
+/** 右上角那个圆形切换视角按钮的直径 */
 const SWITCH_BUTTON_SIZE = 96;
 /** 与微信右上角胶囊轻微重叠，保持角落布局紧凑。 */
 const SWITCH_BUTTON_TOP_OFFSET = 40;
 
-/** 左下角那个圆形「背包」按钮的直径。比切视角小一点 —— 它更靠边角 */
+/** 左下角那个圆形背包按钮的直径。比切视角小一点 —— 它更靠边角 */
 const BAG_BUTTON_SIZE = 84;
 
 @ccclass('LevelView')
@@ -180,7 +194,7 @@ export class LevelView extends Component {
   @property({ tooltip: '把每个热点的 rect 画成半透明框并标出 nodeId，A/B 量坐标时打开' })
   debugHotspots = false;
 
-  /** duo 模式下视角由服务端指派，客户端不能切；原型阶段先只跑单人 */
+  /** 双人模式的视角由服务端指派；单人模式允许在关卡内切换。 */
   playMode: PlayMode = 'solo';
   initialView: ViewId = 'A';
   roomCode = '';
@@ -200,7 +214,7 @@ export class LevelView extends Component {
 
   /**
    * 发现一枚彩蛋的瞬间（不等通关）。外层接成 `library.add` 就能做到
-   * 「中途退出也不丢发现记录」。
+   * 中途退出也不丢发现记录。
    */
   onEggFound: ((egg: EggFound) => void) | null = null;
 
@@ -264,7 +278,7 @@ export class LevelView extends Component {
   /** 对话框整块。平时藏着，点到东西有文字了才出现（见 setDialogText） */
   private dialogNode: Node | null = null;
   private dialoguePortraits: DialoguePortraitView | null = null;
-  /** 对话框里带遮罩的视口 + 可拖动的内容节点，两者配合做「长说明上下滑」 */
+  /** 对话框里带遮罩的视口 + 可拖动的内容节点，两者配合做长说明上下滑 */
   private dialogViewport: Node | null = null;
   private dialogContent: Node | null = null;
   private dialogScrollHint: Label | null = null;
@@ -283,11 +297,11 @@ export class LevelView extends Component {
   private guideTutorial: GuideTutorial | null = null;
   private guideTutorialView: GuideTutorialView | null = null;
   /**
-   * 左下角的「返回」。**只在当前场景配了 backScene 时才出现**（第 2 关的左右岔路图）。
+   * 左下角的返回。**只在当前场景配了 backScene 时才出现**（第 2 关的左右岔路图）。
    * 位置是界面定的固定按钮 —— 不占原图坐标，A/B 不用为它量位置。
    */
   private backButton: Node | null = null;
-  /** 左下角那个圆形「背包」按钮。点它开/关背包面板 */
+  /** 左下角那个圆形背包按钮。点它开/关背包面板 */
   private inventoryButton: Node | null = null;
   /** 背包面板。道具的选中/取消都由它转发给运行时 */
   private inventoryPanel: InventoryPanelView | null = null;
@@ -303,7 +317,7 @@ export class LevelView extends Component {
   /** 挂载时建立 nodeId 到特写 key 的索引，避免刷新时遍历配置。 */
   private detailKeys = new Map<string, string>();
   /**
-   * 本关的「完结图」—— 操作通关热点（`completes: true`）或答题通关的提交热点
+   * 本关的完结图—— 操作通关热点（`completes: true`）或答题通关的提交热点
    * （`puzzle.submitNodeId`）上配的那张 detailKey。
    * 没有就是 null。和 detailKeys 一样在 mount 时收一次。
    */
@@ -314,7 +328,7 @@ export class LevelView extends Component {
   private lastDetailTapNode = '';
   private lastDetailTapAt = 0;
   private pendingUseNodeId: string | null = null;
-  /** 正在输密码的那台装置。一关可以有多个密码门，所以记的是「哪一台」而不是「是不是在输密码」 */
+  /** 正在输密码的那台装置。一关可以有多个密码门，所以记的是哪一台而不是是不是在输密码 */
   private pendingCodeNodeId: string | null = null;
   /** 当前谜题输入面板的来源热点，null 表示关闭。 */
   private levelInputNodeId: string | null = null;
@@ -331,11 +345,15 @@ export class LevelView extends Component {
   private disposed = false;
   /** 最近用过的背景 key，最新的在末尾。超上限就从前面释放（见 BACKDROP_CACHE_LIMIT） */
   private backdropOrder: string[] = [];
+  /** 尚未加载完成就被淘汰的背景，迟到后也必须释放。 */
+  private discardedBackdrops = new Set<string>();
   /** 当前实际显示的背景，异步换图期间保持引用，避免提前淘汰仍在使用的纹理。 */
   private displayedBackdropKey: string | null = null;
 
   /** 已渲染的“视角:场景”标识，用于判断是否需要更换背景。 */
   private renderedSceneKey: string | null = null;
+  /** 同一场景可能离开后又返回，场景名相同不代表旧请求仍有效。 */
+  private backgroundRequestId = 0;
   /** 背景实际完成切换的场景；与正在请求的 renderedSceneKey 分开记录。 */
   private displayedSceneKey: string | null = null;
 
@@ -352,6 +370,10 @@ export class LevelView extends Component {
   /** 仅双人模式且具有云接口、房间码时创建同步实例。 */
   private sync: LevelSync | null = null;
 
+  /**
+   * 流程②：挂载层赋好关卡编号等属性后，由引擎在组件启动时调用。
+   * 先初始化音效和 buildShell() 的公共界面，再跳到 loadConfig()，此时尚未创建运行时。
+   */
   start(): void {
     this.levelAudio = new LevelAudioView(this.node, () => this.sfxEnabled);
     void this.levelAudio.prepare('C01');void this.levelAudio.prepare('C02');void this.levelAudio.prepare('C05');
@@ -361,6 +383,11 @@ export class LevelView extends Component {
     this.loadConfig();
   }
 
+  /**
+   * 流程⑦：进入关卡后的逐帧入口，runtime.tick() 推进倒计时和规则，sync.tick() 推进双人同步。
+   * 运行时若发出新状态，会同步进入 applyState()；本方法随后更新可见列车及临时效果。
+   * 新手开场对白期间暂缓运行时计时；普通特写和背包不暂停倒计时。
+   */
   update(dt: number): void {
     if (this.hintPressStartedAt !== null && Date.now() - this.hintPressStartedAt >= 550) {
       this.hintPressStartedAt = null;
@@ -375,11 +402,20 @@ export class LevelView extends Component {
     if (this.detailPopup?.isOpen() || this.routePuzzle?.isOpen() || this.hintHistory?.isOpen() || this.stampAnimNode) this.tapEggView?.clear();
     else this.tapEggView?.update(dt, this.originalSize, this.box);
     const train = this.runtime?.getTrainModel();
-    if (train && this.runtime) this.trainView?.render(train, this.runtime.getCurrentView(), this.runtime.canInteract());
+    if (train && this.runtime) {
+      // 车厢已由普通多场景界面接管。隐藏的旧手册不能逐帧重画或持有已淘汰的背景。
+      if (this.runtime.getCurrentView() === 'A') this.trainView?.render(train, 'A', this.runtime.canInteract());
+      else if (this.trainView) this.trainView.node.active = false;
+    }
     if (this.itemNotice?.remainingSec()) this.itemNotice.update(dt, this.box.width, this.box.height, this.insets());
     this.refreshGuideTutorial();
   }
 
+  /**
+   * 流程⑧的清理出口：LevelMountView.unmountLevel() 销毁节点后由引擎调用。
+   * 先标记已销毁，使迟到回调失效，再停止音效/同步/动画、退订事件并释放图片引用。
+   * 清理结束后由外层显示结算、地图或房间；下一次进关会重新创建本组件。
+   */
   onDestroy(): void {
     // 异步资源回调可能晚于节点析构返回；此后不能再访问已被 Cocos 清空的字段。
     this.disposed = true;
@@ -404,13 +440,13 @@ export class LevelView extends Component {
     // **把这一关加载过的图全放掉。**
     // 原来这里只停同步、一张图都不放 —— 于是玩过的每一关的图都一直挂在内存里，
     // 直到 App 退出。双人一局要打好几关，累积起来足够让微信小游戏
-    // 「运行内存不够」被系统杀掉（黑屏 / 闪退）。见 BACKDROP_CACHE_LIMIT 的注释。
+    // 运行内存不够被系统杀掉（黑屏 / 闪退）。见 BACKDROP_CACHE_LIMIT 的注释。
     this.releaseAllFrames();
   }
 
   /**
    * 当前这一关的结算回顾（`LevelRuntime.getReview()` 的转发）。
-   * 配置还没加载完时返回 null —— 外层（LevelMountView）拿它处理「中途退出」。
+   * 配置还没加载完时返回 null —— 外层（LevelMountView）拿它处理中途退出。
    */
   getReview(): LevelReview | null {
     return this.runtime ? this.runtime.getReview() : null;
@@ -466,7 +502,7 @@ export class LevelView extends Component {
     this.effectLayer.setPosition(-this.box.width / 2, -this.box.height / 2, 0);
 
     // 命中层铺满整屏、原点在屏幕左下角，热点用绝对坐标放进来。
-    // 不把热点挂在背景节点下面，是为了让热点位置只依赖「屏幕」这一个参考系：
+    // 不把热点挂在背景节点下面，是为了让热点位置只依赖屏幕这一个参考系：
     // 背景换图、留边变化都不会连带把热点带偏。
     this.boardLayer = uiNode('board', this.node, this.box.width, this.box.height, 0, 0);
     this.boardLayer.setPosition(-this.box.width / 2, -this.box.height / 2, 0);
@@ -487,6 +523,11 @@ export class LevelView extends Component {
     this.buildHud();
   }
 
+  /**
+   * 流程②加载配置：由 start() 进入，levelConfigPath() 把关卡编号映射到配置资源路径。
+   * 资源返回后先 parseLevelConfig() 校验；成功跳到 mount(config)，失败显示错误页并停止装配。
+   * 图片资源在后续 renderView()/loadFrame() 按需加载，这里只读取关卡规则配置。
+   */
   private loadConfig(): void {
     const path = levelConfigPath(this.levelId);
 
@@ -513,6 +554,12 @@ export class LevelView extends Component {
     });
   }
 
+  /**
+   * 流程③装配本局：创建 LevelRuntime，恢复存档，再配置音效、教学与双人同步。
+   * 下面的事件订阅是两份核心文件的连接点：状态 → applyState()，操作成功 → onHotspotUsed()，
+   * 通关 → onLevelSuccess()，失败 → notifyFinish()，对白 → showLine()。
+   * 监听器安装完成后，最后调用 getState() → applyState() 开始显示首屏。
+   */
   private mount(config: LevelConfig): void {
     // 存档恢复优先：`resume.elapsedSec` 是服务端算好的「已用秒数」，直接采用；
     // `startedAtMs` 只用于双人统一开局 / E 本地快照那条旧路径。
@@ -624,6 +671,11 @@ export class LevelView extends Component {
     if (state.lastLine) this.showLine(state.lastLine);
   }
 
+  /**
+   * 流程⑦成功展示：运行时 succeed() 发出的 level:success 事件进入这里。
+   * 展示奖励、完结图或结尾对白，同时上报服务端成绩；最后接 notifyFinish() 交回挂载层。
+   * 展示期间仍保留本组件，实际卸载时机由挂载层按剩余展示时间决定。
+   */
   private onLevelSuccess(): void {
     if(this.runtime?.getCurrentView()===this.finishSoundView())this.levelSound?.success();
     this.flash('通了！', COLOR.success);
@@ -683,6 +735,11 @@ export class LevelView extends Component {
     }
   }
 
+  /**
+   * 流程⑧结果交接：成功和失败共用，调用 onFinish(runtime.getReview())。
+   * onFinish 在 LevelMountView.mountLevel() 中接到 reportResult()，再进入外层成功/失败页面。
+   * 成绩请求可与收尾展示并行；轮次变化或组件销毁后，旧请求不得再次交接结果。
+   */
   private notifyFinish(): void {
     const runtime = this.runtime;
     const callback = this.onFinish;
@@ -721,6 +778,12 @@ export class LevelView extends Component {
     const submit=this.config?.puzzle?.submitNodeId;
     return (['A','B'] as ViewId[]).find(v=>this.config?.views[v].hotspots.some(h=>h.completes||!!submit&&h.nodeId===submit))??this.initialView;
   }
+  /**
+   * 流程③/④的刷新入口：首次由 mount() 调用，此后由运行时 state:changed 事件驱动。
+   * 换场景或结束时先关闭旧面板，再更新输入规格和背包；场景改变才转 renderView() 换背景。
+   * 场景不变时只同步热点、状态栏及叠图；第七关线路视角交给 TrainView 显示。
+   * 下一次操作仍从 onHotspotClick() 或各控件回调进入运行时，不在这里修改谜题答案。
+   */
   private applyState(state: LevelViewModel): void {
     this.setSoundView(state.currentView);
     if (this.routePuzzle) for (const item of state.inventory) this.rememberRouteFragment(item.itemId);
@@ -1623,7 +1686,7 @@ export class LevelView extends Component {
       if (runtime.useForm(nodeId, values).ok) {
         this.pendingFormNodeId = null; this.lastInputKey = ''; this.formPanel?.setVisible(false);
         this.applyInputSpec(runtime.getState()); this.openDetail(nodeId);
-        // A revealed form continues the same interaction without another scene click.
+        // 后继表单揭示后继续当前交互，不要求玩家再点一次场景热点。
         const next = this.hotspotConfigs.get(nodeId)?.revealsNode;
         if (next && this.hotspotConfigs.get(next)?.form) this.onHotspotClick(next);
       }
@@ -1642,9 +1705,16 @@ export class LevelView extends Component {
     return `${state.currentView}:${state.sceneId ?? ''}`;
   }
 
+  /**
+   * 流程④场景显示：applyState() 确认需要换场景后进入。
+   * 普通场景经 loadFrame() 异步取得背景，再 layoutBackground() → syncHotspots() → refreshHud()。
+   * 第七关线路视角直接创建/复用 TrainView；车厢等普通场景仍走背景加载分支。
+   * 每次请求带版本号，离开后又返回同名场景时，旧回调也不能重新绘制当前界面。
+   */
   private renderView(state: LevelViewModel): void {
     const config = this.config;
     if (!config) return;
+    const requestId = ++this.backgroundRequestId;
     if (config.mechanic === 'campusTrain' && state.train && state.currentView === 'A') {
       if (this.bgNode) this.bgNode.active = false;
       if (!this.trainView && this.boardLayer) {
@@ -1674,7 +1744,7 @@ export class LevelView extends Component {
       // 换图是异步的。加载期间玩家又换了一次画面（切视角或走岔路）的话，
       // 这次回调已经过期 —— 照画下去会把背景换成上一张图。
       // 缓存命中时不会发生（同步回调），只在第一次加载某张图时才会露出来
-      if (this.renderedSceneKey !== sceneKey) return;
+      if (this.disposed || requestId !== this.backgroundRequestId || this.renderedSceneKey !== sceneKey) return;
 
       // 有真图就以真图的像素为准，没有就用兜底基准 —— 这样 A/B 把图丢进
       // levels/ 之后不需要改任何配置，热点的换算基准会自动跟着变
@@ -1797,7 +1867,11 @@ export class LevelView extends Component {
     const keep = this.displayedBackdropKey ? [this.displayedBackdropKey] : [];
     const { order, evicted } = touchRecent(this.backdropOrder, assetKey, BACKDROP_CACHE_LIMIT, keep);
     this.backdropOrder = order;
-    for (const stale of evicted) this.dropCachedFrame(stale);
+    this.discardedBackdrops.delete(assetKey);
+    for (const stale of evicted) {
+      this.discardedBackdrops.add(stale);
+      this.dropCachedFrame(stale);
+    }
   }
 
   /** 把一张图移出缓存并释放（真正释放排到下一帧，理由见 releaseFramesLater） */
@@ -1816,9 +1890,16 @@ export class LevelView extends Component {
     }
     this.frameCache.clear();
     this.backdropOrder = [];
+    this.discardedBackdrops.clear();
     releaseFramesLater(frames);
   }
 
+  /**
+   * 图片公共入口：背景、特写、道具图和叠图都从这里读取，命中缓存时立即回调。
+   * 未命中则合并同一资源的等待回调 → loadLevelImage()；返回后交回各自的布局/展示方法。
+   * 背景的淘汰与迟到释放由 touchBackdrop()/discardedBackdrops 配合管理，退出时统一释放。
+   * 调用者仍须检查自己的请求或节点是否有效，图片返回不等于原来的场景仍在显示。
+   */
   private loadFrame(assetKey: string, onDone: (frame: SpriteFrame | null) => void): void {
     if (this.disposed) return;
     const cached = this.frameCache.get(assetKey);
@@ -1843,7 +1924,12 @@ export class LevelView extends Component {
       if (frame) this.frameCache.set(assetKey, frame);
       const callbacks = this.frameLoads.get(assetKey) ?? [];
       this.frameLoads.delete(assetKey);
-      for (const callback of callbacks) callback(frame);
+      try {
+        for (const callback of callbacks) callback(frame);
+      } finally {
+        // 淘汰发生在请求发出之后、返回之前时，不能重新把旧背景留在缓存里。
+        if (this.discardedBackdrops.has(assetKey) && this.displayedBackdropKey !== assetKey) this.dropCachedFrame(assetKey);
+      }
     };
 
     void loadLevelImage(assetKey).then(result => {
@@ -1907,7 +1993,7 @@ export class LevelView extends Component {
       this.destroyNode(node);
       this.hotspotNodes.delete(nodeId);
     }
-    // Screen controls must remain above scene rectangles created later or on re-entry.
+    // 屏幕固定按钮要始终位于后创建或重新进入时生成的场景矩形热点之上。
     for (const spot of spots) {
       const control = this.hotspotConfigs.get(spot.nodeId);
       if (control?.rightDock !== undefined || control?.rightBottomSlot !== undefined) {
@@ -1963,8 +2049,8 @@ export class LevelView extends Component {
     }
 
     const controlConfig = this.hotspotConfigs.get(spot.nodeId);
-    // A placed card without delivered front art still has a stable, readable slot.
-    // Do not substitute its back or another card's illustration.
+    // 已放置的卡片尚无正面素材时，仍保留位置固定、文字可读的卡槽。
+    // 不能用卡背或其他卡片的插图替代。
     const cardId = controlConfig?.scene === 'cards'
       ? controlConfig.acceptedItems?.find(id => /^card_[0-9]{2}$/.test(id)) : undefined;
     if (cardId) {
@@ -2377,7 +2463,7 @@ export class LevelView extends Component {
       book.fragments = book.fragments.filter(id => id !== 'route_fragment_3');
       book.assembled = Math.min(book.assembled, 2);
     }
-    // L06 owns assembling ①②. L07 inherits that base and only adds ③.
+    // 第六关负责拼合线路图①②；第七关继承该结果，只补入线路图③。
     if (this.levelId === 'L07' && ROUTE_FRAGMENTS.every(id=>book.fragments.indexOf(id)>=0)) {
       book.assembled = Math.max(2,book.assembled);
       mergeRouteBook(this.getRouteStore(),book);
@@ -2480,6 +2566,34 @@ export class LevelView extends Component {
     if (this.lineLabel && state.lastLine === null) {
       this.setDialogText('');
     }
+    this.syncRelayReceipt(state);
+  }
+
+  /** 接棒后覆盖等待页中已过时的图片文字，不增加可点击按钮。 */
+  private syncRelayReceipt(state: LevelViewModel): void {
+    const key = 'relay-receipt';
+    const show = state.levelId === 'L08' && state.currentView === 'A' && state.sceneId === 'waiting'
+      && state.status === 'playing' && state.inventory.some(item => item.itemId === 'e_baton');
+    let node = this.revealOverlayNodes.get(key);
+    if (!show) {
+      if (node) { this.destroyNode(node); this.revealOverlayNodes.delete(key); }
+      return;
+    }
+    if (!this.boardLayer || this.displayedSceneKey !== this.sceneKeyOf(state)) return;
+    const rect = mapRectIntoBox([767, 220, 279, 128], this.originalSize, this.box);
+    if (!node) {
+      node = uiNode(key, this.boardLayer, rect.w, rect.h, 0.5, 0.5);
+      node.addComponent(Graphics); addLabel(node, 'receipt', '', 24, COLOR.text, 0.5, 0.5);
+      this.revealOverlayNodes.set(key, node);
+    }
+    node.setPosition(rect.x + rect.w / 2, rect.y + rect.h / 2);
+    node.getComponent(UITransform)!.setContentSize(rect.w, rect.h);
+    const g = node.getComponent(Graphics)!; g.clear(); g.fillColor = new Color(24, 126, 181, 255);
+    g.roundRect(-rect.w / 2, -rect.h / 2, rect.w, rect.h, 8); g.fill();
+    const label = node.getChildByName('receipt')!.getComponent(Label)!;
+    label.string = state.canSwitchView ? '已接收\n请切换视角\n在接收终端提交终点' : '已接收\n请搭档在接收终端\n提交终点';
+    label.overflow = Label.Overflow.SHRINK; label.enableWrapText = true;
+    label.node.getComponent(UITransform)!.setContentSize(Math.max(1, rect.w - 8), rect.h - 8);
   }
 
   /** 统一设置对话文字与显隐；空字符串隐藏对话框。 */
@@ -2665,6 +2779,13 @@ export class LevelView extends Component {
     }
   }
 
+  /**
+   * 流程⑤热点点击入口：由 syncHotspots() 创建的触摸节点转发到这里。
+   * 先处理教学、连点彩蛋等特殊交互，再调用 LevelRuntime.click() 执行规则判断。
+   * 结果为切场景时，状态事件会进入 applyState()；查看/拾取时接 openDetail()。
+   * 待输入时打开数字、选项或关卡表单，确认后再调用运行时对应的使用/提交方法。
+   * 操作通关由 level:success 事件接管收尾，这里不额外重复展示通关特写。
+   */
   private onHotspotClick(nodeId: string): void {
     if (this.guideStory?.active) return;
     const runtime = this.runtime;
@@ -2827,7 +2948,7 @@ export class LevelView extends Component {
     this.guideTutorial?.recordHintHistory(runtime.getCurrentView());
   }
 
-  /** 通过运行时切换到 backScene，不消耗道具或尝试次数。 */
+  /** 场景内返回：读取 backScene 返回目标 → goToScene() → applyState()，不退出整关或消耗尝试次数。 */
   private onBackClick(): void {
     const runtime = this.runtime;
     const back = runtime?.getState().backSceneId;
@@ -2835,6 +2956,7 @@ export class LevelView extends Component {
     runtime.goToScene(back);
   }
 
+  /** 单人切视角：转发给运行时 switchView()，再由状态事件关闭旧面板并切到另一视角的当前场景。 */
   private onSwitchViewClick(): void {
     if (this.guideStory?.active) return;
     const runtime = this.runtime;
@@ -2845,7 +2967,7 @@ export class LevelView extends Component {
     this.refreshGuideTutorial();
   }
 
-  /** 单人重开重置当前运行时；双人从房间重新开局。 */
+  /** 单人重玩：清理旧动画和输入 → runtime.reset() → applyState()；双人不显示此按钮，需回房间重新开局。 */
   private onRestartClick(): void {
     this.tapEggView?.clear();
     this.presentedScenes.clear();

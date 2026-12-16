@@ -1,7 +1,26 @@
 /**
  * 关卡运行时状态机。
  * 通过事件通知状态变化，不直接操作 Cocos 节点；界面渲染由 LevelView 负责。
- * 本文件不 import 任何 cc 模块。
+ * 本文件不导入引擎模块，只保存规则、背包、场景和进度。
+ *
+ * 建议按下面的顺序阅读，与 LevelView.ts 文件头的界面流程对照：
+ * ① 进入关卡：LevelView.mount() 创建本类 → constructor() 建索引、初始化视角和场景。
+ *    有存档时接 restoreSnapshot()；没有存档时使用配置中的初始场景和开场文字。
+ * ② 首次显示：LevelView 订阅事件后调用 getState() → applyState() → renderView()。
+ * ③ 玩家操作：界面 onHotspotClick() → click()，按热点类型进入导航、查看、拾取或使用分支。
+ *    输入装置继续走 useItem()/useCode()/useForm()/useChoice() → completeUse() → succeedUse()。
+ * ④ 推进场景：goToScene() 或 revealFrom() 更新可见内容 → emitState() → 界面 applyState()。
+ *    配有 gotoSceneAfter 的揭示动画由界面播完后调用 goToScene()，此处不抢先换图。
+ * ⑤ 推进时间：LevelView.update() 每帧调用 tick()；第七关同时推进 TrainRuntime 的列车状态。
+ * ⑥ 结束本轮：答案正确或操作通关 → succeed()；超时或次数耗尽 → fail()。
+ *    界面收到结果后负责展示和上报，再经 notifyFinish() 把 getReview() 交给挂载层。
+ * ⑦ 离开或重玩：挂载层负责页面导航和卸载；本类 reset() 只重置当前关，不跳下一关。
+ *    getReview().nextLevelId 仅提供下一关编号，是否进入由外层页面决定。
+ *
+ * 如果要找某个机关操作后具体跳到哪张场景图，继续查看对应的 resources/configs/level.XX.json：
+ * 导航目标看热点 gotoScene；动画后跳转看 revealOverlay.gotoSceneAfter；后继机关看 revealsNode。
+ * 返回目标看场景 backScene；持有特定道具后的自动跳转看场景 redirectWhen。
+ * 这些字段决定关卡内容，本文件的 goToScene()/emitState() 负责执行并通知界面。
  */
 
 import type { ServerScore } from '../common/CloudApi';
@@ -89,7 +108,7 @@ export interface InventoryItem {
   iconRect?: [number, number, number, number];
   /** 一句话说明（配置里配了才有）。背包里选中它时显示 */
   desc?: string;
-  /** 只在程序内部流转、**不进背包面板**（第 2 关的「已归位碎片」） */
+  /** 只在程序内部流转、**不进背包面板**（第 2 关的已归位碎片） */
   hidden?: boolean;
 }
 
@@ -114,10 +133,10 @@ export interface LevelViewModel {
   assetKey: string;
   /**
    * 当前**场景** id（写了 `scenes` 的视角才有；单场景视角是 null）。
-   * 界面靠它判断「要不要重画背景」—— 视角没变、场景变了，背景一样得换。
+   * 界面靠它判断要不要重画背景—— 视角没变、场景变了，背景一样得换。
    */
   sceneId: string | null;
-  /** 当前场景配的「返回」目标；null = 没有返回出口（不显示返回按钮） */
+  /** 当前场景配的返回目标；null = 没有返回出口（不显示返回按钮） */
   backSceneId: string | null;
   hotspots: HotspotRuntime[];
   inventory: InventoryItem[];
@@ -146,7 +165,7 @@ export type ClickResult =
   /**
    * 点了一个 `goto` 热点：切了场景（第 2 关点岔路 / 往前走）。
    * `moved=false` 表示目标场景就是当前场景（配置写重了）—— 仍然算成功，
-   * 界面不用为它单开一条「点了没反应」的分支
+   * 界面不用为它单开一条点了没反应的分支
    */
   | { ok: true; effect: 'scene-changed'; sceneId: string | null; moved: boolean }
   /**
@@ -177,7 +196,7 @@ export type ClickResult =
   | { ok: false; reason: 'rejected' }
   /**
    * 缺道具，点不动。`text` 是配置里 `requireText` 那句话 ——
-   * 界面拿它当提示语；没配就是 undefined，界面退回通用的「还差点东西」。
+   * 界面拿它当提示语；没配就是 undefined，界面退回通用的还差点东西。
    */
   | { ok: false; reason: 'missing-item'; text?: string };
 
@@ -196,7 +215,7 @@ export type UseFailReason =
 
 export type UseResult = { ok: true; produced: string[] } | { ok: false; reason: UseFailReason };
 
-/** 发现一枚彩蛋。外层拿它做「不等通关就上报」（C 的 `library.add`） */
+/** 发现一枚彩蛋。外层拿它做不等通关就上报（C 的 `library.add`） */
 export interface EggFound {
   levelId: string;
   eggId: string;
@@ -254,7 +273,7 @@ export interface LevelReview extends ServerScore {
   unlockedNodeIds: string[];
   /** 失败原因。只有 status === 'failed' 时才有 */
   failureReason?: FailureReason;
-  /** 本关彩蛋汇总。配置了彩蛋的关才有（没配置的关不出现，E 显示「暂无」） */
+  /** 本关彩蛋汇总。配置了彩蛋的关才有（没配置的关不出现，E 显示暂无） */
   eggs?: EggSummary;
   /**
    * 局内快照。**中途退出时 E 拿它调 `save.write`**（FR-15）；
@@ -386,6 +405,11 @@ export class LevelRuntime {
     this.emitter.emit('sync:out', event);
   }
 
+  /**
+   * 流程①：由 LevelView.mount() 调用，先建立配置索引，再初始化双视角场景。
+   * 恢复局内快照在最后执行，使存档覆盖初始值；这里只初始化，不通知界面。
+   * 下一步回到 LevelView.mount() 安装监听器，再由 getState() 提供首屏数据。
+   */
   constructor(config: LevelConfig, options: LevelRuntimeOptions) {
     this.config = config;
     this.index = buildIndex(config);
@@ -410,7 +434,7 @@ export class LevelRuntime {
     if (options.restore) this.restoreSnapshot(options.restore);
   }
 
-  /** 每个视角回到自己的初始场景（进关卡、以及「再来一次」都走这里） */
+  /** 每个视角回到自己的初始场景（进关卡、以及再来一次都走这里） */
   private resetScenes(): void {
     for (const viewId of ['A', 'B'] as ViewId[]) {
       this.scenes[viewId] = this.config.views[viewId]?.initialScene ?? null;
@@ -521,6 +545,11 @@ export class LevelRuntime {
   }
 
   /** 恢复配置中仍存在的道具和热点，忽略旧版本的无效 ID；不恢复终局状态。 */
+  /**
+   * 恢复入口：构造时读档或外部恢复局内进度时调用。
+   * 按存档恢复背包、完成热点、阶段及双方场景，并补齐旧版本缺失的后继入口。
+   * 不重发拾取奖励；构造期间的首次显示仍由 LevelView.mount() 最后读取 getState() 完成。
+   */
   restoreSnapshot(snapshot: LevelProgressSnapshot): void {
     if (this.train) {
       const restored = parseTrainSnapshot(snapshot.train);
@@ -558,8 +587,8 @@ export class LevelRuntime {
       if (!hotspot) continue;
       if (hotspot.action === 'pickup' || hotspot.action === 'use') {
         this.consumed.add(nodeId);
-        // A completed action already revealed its successor, including new re-entry
-        // links added after this save was written. Restore without replaying rewards.
+        // 已完成的操作应恢复其后继热点，也包括存档生成后才补充的重返入口。
+        // 这里只恢复可进入状态，不重新发放奖励。
         if (hotspot.revealsNode) this.revealed.add(hotspot.revealsNode);
         // 已完成的拾取或装置能还原已消耗的道具，沿用原有存档字段。
         const obtained = hotspot.action === 'pickup' ? hotspot.itemId : hotspot.produces;
@@ -581,8 +610,8 @@ export class LevelRuntime {
       this.revealed.add('hs_b_archive');
     }
 
-    // Older L10 saves kept the copper key even after reaching the power room.
-    // Recover the permanent door state without asking the player to unlock twice.
+    // 第十关旧存档到达配电室后，仍可能保留铜钥匙。
+    // 这里补回门已永久解锁的状态，避免玩家重复开锁。
     if (this.config.levelId === 'L10' && this.config.items?.basement_unlocked && this.hasItem('basement_key') &&
       (this.hasItem('power_off') || this.hasItem('power_on') || this.hasItem('release_ready'))) {
       this.removeItem('basement_key');
@@ -590,8 +619,8 @@ export class LevelRuntime {
       this.consumed.add('hs_a_stairs_b1'); this.revealed.add('hs_a_stairs_reopen');
     }
 
-    // Earlier versions consumed card 10 in an extra insertion step.
-    // Restore it for the new direct conclusion submission without replaying pickup.
+    // 早期版本会在额外的插卡步骤中消耗卡片十。
+    // 为新版直接提交结论的流程补回这张卡，不重播拾取反馈。
     if (this.config.levelId === 'L10' && (snapshot.doneHotspots ?? []).indexOf('hs_a_place_final_card') !== -1) {
       if (!this.hasItem('card_10')) this.pushItem('card_10', 'hs_a_take_card10', false);
       this.revealed.add('hs_a_final_slot');
@@ -646,7 +675,11 @@ export class LevelRuntime {
     return this.emitter.once(event, listener);
   }
 
-  /** 每次返回新对象，外部改了不影响内部 */
+  /**
+   * 流程②：生成当前视角可显示的状态，供首次挂载和每次 emitState() 使用。
+   * 热点先经 getVisibleHotspots() 过滤，再与背包、计时、场景背景一起交给界面。
+   * 下一步在 LevelView.applyState()；返回新对象，避免外层改动运行时状态。
+   */
   getState(): LevelViewModel {
     return {
       ...(this.train ? { train: this.getTrainModel()! } : {}),
@@ -705,7 +738,7 @@ export class LevelRuntime {
     return true;
   }
 
-  /** duo 模式视角由服务端指派，客户端不能切 */
+  /** 双人模式视角由服务端指派，客户端不能自行切换。 */
   canSwitchView(): boolean {
     return this.mode === 'solo' && this.config.mode.indexOf('solo') !== -1;
   }
@@ -727,7 +760,11 @@ export class LevelRuntime {
     return this.scenes[this.currentView];
   }
 
-  /** 切换本视角内的场景，不消耗道具或尝试次数。 */
+  /**
+   * 流程④：切换当前视角内部的场景，供导航热点、返回按钮和动画结束回调调用。
+   * 更新场景并按需广播后，emitState() → LevelView.applyState() → renderView() 加载目标背景。
+   * 目标已经是当前场景时直接返回，不重复导航；切场景不消耗道具或尝试次数。
+   */
   goToScene(sceneId: string, keepLine = false, broadcast = true): boolean {
     if (!this.canInteract()) return false;
     const view = this.config.views[this.currentView];
@@ -848,6 +885,11 @@ export class LevelRuntime {
     if (event.status === 'failed') this.fail(event.failureReason ?? 'attempts-exhausted');
   }
 
+  /**
+   * 单人切视角入口：LevelView.onSwitchViewClick() 转发目标视角到这里。
+   * 保留双方各自的场景位置，只更换当前视角；下一步 emitState() 让界面换图。
+   * 双人模式由服务端分配视角，canSwitchView() 会拒绝本地切换。
+   */
   switchView(viewId: ViewId): boolean {
     if (this.status !== 'playing') return false;
     if (!this.canSwitchView()) return false;
@@ -864,7 +906,14 @@ export class LevelRuntime {
     return true;
   }
 
-  /** 玩家在场景里的一切操作都走这里，包括提交 */
+  /**
+   * 流程③：场景热点的统一入口，由 LevelView.onHotspotClick() 调用。
+   * 先校验可交互状态、当前场景和前置道具，再按动作分流：
+   * 导航 → goToScene()；查看/拾取 → 更新线索与背包，再 revealFrom()、emitState()。
+   * 使用装置 → 返回待输入结果，由界面打开对应面板，再接各类 use 方法。
+   * 提交 → 直接 attemptSubmit()，或返回待输入结果，由界面收集答案后调用 submit()。
+   * 返回值供界面决定是否弹特写、开面板或显示失败原因，不在这里操作界面节点。
+   */
   click(nodeId: string): ClickResult {
     if (!this.canInteract()) return { ok: false, reason: 'locked' };
 
@@ -1029,7 +1078,11 @@ export class LevelRuntime {
     }
   }
 
-  /** 提交谜题答案。数组答案可省略参数并使用背包顺序；对象答案必须显式传入。 */
+  /**
+   * 答题流程入口：界面收齐数字或表单后提交到这里，再转 attemptSubmit() 检查条件和答案。
+   * 正确 → succeed()；错误 → 记录次数/冷却，必要时 fail()；未满足前置条件则继续探索。
+   * 数组答案可省略参数并使用背包顺序；对象答案必须显式传入。
+   */
   submit(answer?: SubmittedAnswer): boolean {
     return this.attemptSubmit(answer) === 'success';
   }
@@ -1242,6 +1295,9 @@ export class LevelRuntime {
   /**
    * 用成功：消耗、产出、把装置标成已用。
    * 如果这个热点标了 completes，这一下就是通关。
+   * 下一步依次通知 hotspot:used、广播同步、revealFrom() 揭示后继热点，并按配置切场景。
+   * 普通操作结束走 emitState()；通关操作走 succeed()，界面统一接收结果。
+   * 有揭示动画且要求播完再跳转时，场景切换留给 LevelView.showOverlay() 的结束回调。
    */
   private succeedUse(nodeId: string, hotspot: HotspotConfig): string[] {
     this.consecutiveWrong = 0;
@@ -1298,7 +1354,11 @@ export class LevelRuntime {
     return outputs;
   }
 
-  /** 失败时先广播全队结果，再交给外层处理导航。 */
+  /**
+   * 流程⑥失败分支：由 tick() 的超时检查、答题次数检查或远端失败结果进入。
+   * 标记本轮失败后发 level:failed；LevelView 的监听器显示失败提示并调用 notifyFinish()。
+   * 下一步由 LevelMountView.reportResult() 延后交给外层失败回调，再卸载关卡。
+   */
   private fail(reason: FailureReason, broadcast = true): void {
     if (this.status !== 'playing') return;
     this.status = 'failed';
@@ -1308,9 +1368,13 @@ export class LevelRuntime {
     this.emitter.emit('level:failed', { reason, elapsedSec: this.elapsedSec });
   }
 
-  /** 答题通关和操作通关共用同一份结果。 */
+  /**
+   * 流程⑥成功分支：答题正确、标有通关的操作以及列车最终路线完成都汇合到这里。
+   * 停止本轮交互与计时，广播队伍结果，再发 level:success 和最新状态。
+   * 下一步 LevelView.onLevelSuccess() 展示收尾、上报成绩，随后 notifyFinish() 交回挂载层。
+   */
   private succeed(): void {
-    // Both local completion and a remote success retire the same submitted items.
+    // 本地通关和收到搭档通关结果时，都移除同一批已提交的道具。
     for (const itemId of this.config.puzzle?.consumes ?? []) this.removeItem(itemId);
     if (this.config.puzzle?.consumes?.length) this.emitter.emit('inventory:changed', { inventory: this.getInventory() });
     this.status = 'success';
@@ -1355,7 +1419,10 @@ export class LevelRuntime {
   }
 
   /**
-   * 由 update(dt) 推进时间，便于测试控制。
+   * 由 LevelView.update(dt) 每帧推进时间，便于测试控制。
+   * 普通帧只累计时间；倒计时显示值变化或列车经过检测点时，再通过 emitState() 刷新界面。
+   * 超时进入 fail()；列车最终路线完成进入 succeed()；其余情况继续下一帧。
+   * 自动提示被弹窗等条件暂缓时，仍会继续推进计时。
    * 不限时关卡也累计用时；倒计时和冷却仅在显示秒数变化时通知界面。
    */
   tick(deltaSec: number, allowAutoHint = true): void {
@@ -1438,6 +1505,10 @@ export class LevelRuntime {
     return text;
   }
 
+  /**
+   * 流程⑦重玩：LevelView.onRestartClick() 清理界面后调用，恢复本关初始进度并发出新状态。
+   * 下一步仍在当前 LevelView.applyState() 重新显示首场景；不会进入下一关。
+   */
   reset(): void {
     this.runGeneration += 1;
     this.train?.reset();
@@ -1492,8 +1563,7 @@ export class LevelRuntime {
 
   }
 
-  /** 结算页的线索回顾，不含答案。 */
-  /** No local rank/score calculation: accept only a valid server result for this successful run. */
+  /** 本地不计算分数或排名，只接收当前已通关轮次的有效服务端成绩。 */
   setServerScore(result: ServerScore): void {
     if (this.status !== 'success') return;
     if (typeof result.score !== 'number' || !Number.isFinite(result.score) || result.score < 0
@@ -1503,6 +1573,11 @@ export class LevelRuntime {
       scoreRuleVersion: result.scoreRuleVersion };
   }
 
+  /**
+   * 结果交接数据：LevelView.notifyFinish() 或退出流程从这里读取回顾和存档快照。
+   * 成功时附带下一关编号，供外层结算页面导航；本方法只组装数据，不直接切换页面。
+   * 回顾不包含正确答案；中途退出时，外层可用快照继续本轮。
+   */
   getReview(): LevelReview {
     const collectedItems: LevelReview['collectedItems'] = [];
     this.collectedItemIds.forEach((itemId) => {
@@ -1582,7 +1657,7 @@ export class LevelRuntime {
     this.emitter.emit('line:shown', { text });
   }
 
-  /** 跨视角的线索在这里被过滤掉，客户端无法获取另一视角的物件 */
+  /** 判断一次性操作是否已完成；查看类热点保持可重复阅读。 */
   private isHotspotConsumed(nodeId: string): boolean {
     if (this.consumed.has(nodeId)) return true;
     const group = this.index.nodes.get(nodeId)?.hotspot.pickupGroup;
@@ -1593,6 +1668,7 @@ export class LevelRuntime {
     return false;
   }
 
+  /** 过滤其他视角、其他场景和未满足显示条件的热点，供 getState() 生成当前可见内容。 */
   private getVisibleHotspots(): HotspotRuntime[] {
     const hotspots: HotspotRuntime[] = [];
     const sceneId = this.scenes[this.currentView];
@@ -1617,6 +1693,11 @@ export class LevelRuntime {
     return hotspots;
   }
 
+  /**
+   * 状态变化的公共出口：先按道具状态执行场景重定向，再生成可见状态。
+   * 下一步发 state:changed → LevelView.applyState()；界面据此决定换背景还是只刷新热点。
+   * 这里不加载图片，也不等待网络，避免把规则推进绑在资源返回时间上。
+   */
   private emitState(): void {
     for (const viewId of ['A', 'B'] as ViewId[]) {
       const id = this.scenes[viewId];

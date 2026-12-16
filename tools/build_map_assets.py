@@ -90,7 +90,7 @@ sy = ch / ah
 if mode == 'preview':
     base = np.asarray(ImageOps.grayscale(col).convert('RGB')).astype(np.uint8)
     base = (base * 0.94).clip(0, 255).astype(np.uint8)
-    # light paper tint
+    # 浅色纸张底色
     base = np.stack([base[...,0]*0.99, base[...,1]*0.985, base[...,2]*0.96], axis=-1).clip(0,255).astype(np.uint8)
     comp = base.copy()
     shown = ['GUIDE', 'L01', 'L02', 'L03']

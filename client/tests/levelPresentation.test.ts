@@ -137,6 +137,7 @@ function harness(richTextAvailable = false) {
       if (id === './RoutePuzzleView') return { RoutePuzzleView: load('RoutePuzzleView') };
       if(id==='../common/RecentKeys')return recentKeys;
       if (id === '../common/DialoguePortrait') return dialoguePortrait;
+      if (id === './TrainView') return { TrainView: load('TrainView') };
       if (id === './TapEggView') return { TapEggView: load('TapEggView') };
       if (id === './EggTapAnimation') return eggTapAnimation;
       if (id === './TrainLayout') return trainLayout;
@@ -601,6 +602,48 @@ describe('背包面板', () => {
 });
 
 describe('关卡图片的加载与退出', () => {
+  it('快速离开又回到同一场景，迟到的背景回调只刷新最后一次',()=>{
+    const h=harness();const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo',initialView:'B'});const v=h.viewFor(r,config);
+    v.bgNode=new h.Node('bg');v.bgNode.addComponent(h.UITransform);v.bgSprite={spriteFrame:{}};
+    v.layoutBackground=vi.fn();v.refreshHud=vi.fn();v.syncHotspots=vi.fn();v.syncEggOverlays=vi.fn();
+    const pending:Array<(frame:any)=>void>=[];v.loadFrame=(_key:string,done:any)=>pending.push(done);
+    for(let i=0;i<50;i++){
+      r.goToScene(i%2===0?'general':'page1');v.renderedSceneKey=v.sceneKeyOf(r.getState());v.renderView(r.getState());
+    }
+    for(const done of pending)done({originalSize:{width:1536,height:864}});
+    expect(v.layoutBackground).toHaveBeenCalledTimes(1);
+  });
+
+  it('慢网连续浏览多张背景，已淘汰请求迟到时不会突破三张缓存上限',async()=>{
+    vi.useFakeTimers();
+    try {
+      const h=harness();const View=h.load('LevelView');const v=new View();
+      const keys=Array.from({length:10},(_,i)=>'bg/slow-'+i);const frames=keys.map(()=>new h.SpriteFrame());
+      for(const key of keys){v.touchBackdrop(key);v.loadFrame(key,()=>{});}
+      for(let i=0;i<keys.length;i++){h.loads[i].done(null,frames[i]);await Promise.resolve();}
+      vi.runAllTimers();
+      expect(v.frameCache.size).toBe(3);expect(frames.slice(0,7).map(f=>f.refs)).toEqual(Array(7).fill(0));
+      v.onDestroy();vi.runAllTimers();expect(frames.map(f=>f.refs)).toEqual(Array(10).fill(0));
+    } finally {vi.useRealTimers();}
+  });
+
+  it('已淘汰的背景在返回前重新进入，保留当前图片且不释放列车常驻线路图',async()=>{
+    vi.useFakeTimers();
+    try {
+      const h=harness();const View=h.load('LevelView');const v=new View();
+      v.loadFrame('bg/L08_train_A',()=>{});
+      for(const key of ['bg/one','bg/two','bg/three','bg/four']){v.touchBackdrop(key);v.loadFrame(key,()=>{});}
+      v.touchBackdrop('bg/one');v.loadFrame('bg/one',()=>{v.displayedBackdropKey='bg/one';});
+      const frames=h.loads.map(()=>new h.SpriteFrame());
+      for(let i=h.loads.length-1;i>=0;i--){h.loads[i].done(null,frames[i]);await Promise.resolve();}
+      vi.runAllTimers();
+      expect(h.loads).toHaveLength(5);expect(v.frameCache.has('bg/one')).toBe(true);
+      expect(v.frameCache.has('bg/two')).toBe(false);expect(v.frameCache.has('bg/L08_train_A')).toBe(true);
+      expect(frames[0].refs).toBe(1);expect(frames[1].refs).toBe(1);
+      v.onDestroy();vi.runAllTimers();expect(frames.map(f=>f.refs)).toEqual(Array(5).fill(0));
+    } finally {vi.useRealTimers();}
+  });
+
   it('同一张图并发加载只占一份缓存引用，退出一个关卡不会释放另一个关卡的引用', async () => {
     vi.useFakeTimers();
     try {
@@ -1543,7 +1586,7 @@ it('提交结语在重玩上方，后来创建的场景热区不能盖住它，�
   const r=new LevelRuntime(config,{mode:'solo',restore:{inventory:['release_ready','card_10'],revealed:['hs_a_final_slot'],doneHotspots:['hs_a_take_card10'],wrongCount:0,stage:'released',views:{A:'released',B:'terminal_open'}}});
   const view=h.viewFor(r,config);view.boardLayer=new h.Node();view.hasBackdrop=true;view.originalSize={width:1536,height:864};
   view.formPanel={node:new h.Node(),applySpec:vi.fn(),setVisible:vi.fn()};view.numberPad={node:new h.Node(),applySpec:vi.fn(),reset:vi.fn()};view.layoutInputPanel=vi.fn();
-  // A large scene rectangle is deliberately created after the submit control.
+  // 刻意在提交按钮之后创建一个较大的场景矩形热点，验证它不会盖住按钮。
   view.syncHotspots(r.getState().hotspots.concat({nodeId:'hs_late_scene',rect:[0,0,1536,864],action:'inspect',enabled:true,done:false}));
   const submit=view.hotspotNodes.get('hs_a_final_slot');const size=submit.getComponent(h.UITransform);
   expect(size.height).toBe(44);expect(submit.position.y-116).toBe(8);
@@ -1877,4 +1920,79 @@ it('彩蛋开始时收起旧对白和背包；特写遮罩打开时取消动画�
   v.detailPopup={isOpen:()=>true};v.refreshGuideTutorial=vi.fn();v.isAwaitingResult=()=>false;v.update(.1);
   expect(v.tapEggView.nodes).toHaveLength(0);
  } finally {now.mockRestore();}
+});
+
+it('第七关反复切换时不创建多份列车界面，旧车厢加载不得盖回线路图',()=>{
+ const h=harness();const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo'});const v=h.viewFor(r,config);
+ v.boardLayer=new h.Node('board');v.bgNode=new h.Node('bg');v.bgNode.addComponent(h.UITransform);v.bgSprite={spriteFrame:{}};
+ v.refreshHud=vi.fn();v.syncHotspots=vi.fn();v.syncEggOverlays=vi.fn();v.layoutBackground=vi.fn();v.touchBackdrop=vi.fn();
+ const pending:Array<{key:string,done:any}>=[];v.loadFrame=(key:string,done:any)=>pending.push({key,done});
+ r.on('state:changed',state=>v.applyState(state));v.applyState(r.getState());
+ for(let i=0;i<30;i++){
+  r.switchView('B');v.update(.02);r.switchView('A');v.update(.02);
+ }
+ expect(pending.filter(request=>request.key==='bg/L07_B_page1')).toHaveLength(0);
+ const applied=v.layoutBackground.mock.calls.length;
+ for(const request of pending)request.done({originalSize:{width:1536,height:864}});
+ expect(v.layoutBackground.mock.calls).toHaveLength(applied);
+ expect(v.boardLayer.children.filter((n:any)=>n.name==='campusTrain')).toHaveLength(1);
+ expect(v.trainView.node.active).toBe(true);expect(v.bgNode.active).toBe(false);
+ r.switchView('B');for(const request of pending)if(request.key==='bg/L07_B_general')request.done({originalSize:{width:1536,height:864}});
+ expect(v.trainView.node.active).toBe(false);expect(v.bgNode.active).toBe(true);
+});
+
+it('第七关混合乱点5000次后倒计时继续，热点与列车界面不重复挂载',()=>{
+ const h=harness();const config=configOf('07');const r=new LevelRuntime(config,{mode:'solo'});const v=h.viewFor(r,config);
+ v.boardLayer=new h.Node('board');v.bgNode=new h.Node('bg');v.bgNode.addComponent(h.UITransform);v.bgSprite={spriteFrame:{}};
+ v.refreshHud=vi.fn();v.layoutBackground=vi.fn();v.touchBackdrop=vi.fn();
+ const errors=vi.spyOn(console,'error').mockImplementation(()=>{});
+ let seed=711;const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed;};
+ r.on('state:changed',state=>v.applyState(state));
+ try {
+  v.applyState(r.getState());const before=r.getState().timeLeftSec;
+  for(let i=0;i<5000;i++){
+   const state=r.getState();const choice=random()%5;
+   if(choice===0)r.switchView(state.currentView==='A'?'B':'A');
+   else if(choice===1&&state.backSceneId)r.goToScene(state.backSceneId);
+   else if(choice===2)r.selectItem(state.inventory.length?state.inventory[random()%state.inventory.length].itemId:null);
+   else {const spots=state.hotspots;r.click(spots.length?spots[random()%spots.length].nodeId:'empty-background');}
+   r.tick(.002,false);v.update(.002);h.complete();
+   expect(v.hotspotNodes.size).toBeLessThanOrEqual(config.views.B.hotspots.length);
+  }
+  expect(r.getStatus()).toBe('playing');expect(r.getState().timeLeftSec).toBeLessThan(before!);
+  expect(v.boardLayer.children.filter((n:any)=>n.name==='campusTrain')).toHaveLength(1);
+  expect(errors).not.toHaveBeenCalled();
+ } finally {errors.mockRestore();}
+});
+
+it('连续开关特写1000次且资源延迟返回，只展示最后一次且动画可清理',()=>{
+ const h=harness();const Popup=h.load('DetailPopupView');const pending:Array<(frame:any)=>void>=[];
+ const popup=new Popup(new h.Node('root'),(_key:string,done:any)=>pending.push(done));
+ for(let i=0;i<1000;i++){popup.open('details/L07_B_rules','pop');if(i%2===0)popup.close();}
+ for(const done of pending)done({originalSize:{width:1536,height:864}});
+ expect(popup.body.children).toHaveLength(3);expect(h.animations.filter(a=>a.active)).toHaveLength(2);
+ popup.close();expect(popup.body.children).toHaveLength(0);expect(h.animations.filter(a=>a.active)).toHaveLength(0);
+});
+
+it('同一按钮快速点击1000次只保留一个按压动画',()=>{
+ const h=harness();const kit=h.load('UiKitView');const clicked=vi.fn();const root=new h.Node('root');
+ const button=kit.makeButton(root,'button','切换视角',132,44,0,0,clicked);
+ for(let i=0;i<1000;i++){button.emit(h.Node.EventType.TOUCH_START);button.emit(h.Node.EventType.TOUCH_END);}
+ expect(clicked).toHaveBeenCalledTimes(1000);expect(root.children).toHaveLength(1);
+ expect(h.animations.filter(a=>a.active)).toHaveLength(1);button.destroy();expect(h.animations.filter(a=>a.active)).toHaveLength(0);
+});
+
+it('接力棒接收后等待页覆盖旧提示，单人指引切视角，双人指引搭档，未接收不提前显示',()=>{
+ const h=harness();const config=configOf('08');
+ for(const mode of ['solo','duo'] as const){
+  const r=new LevelRuntime(config,{mode,initialView:'A',restore:{inventory:[],revealed:[],doneHotspots:[],wrongCount:0,stage:'waiting',views:{A:'waiting',B:'received'}}});
+  const v=h.viewFor(r,config);v.boardLayer=new h.Node('board');v.displayedSceneKey='A:waiting';
+  v.syncRelayReceipt(r.getState());expect(v.revealOverlayNodes.has('relay-receipt')).toBe(false);
+  r.applyRemote({type:'use',nodeId:'hs_b_take_baton',consumed:['baton_waiting'],produced:['e_baton']});
+  v.syncRelayReceipt(r.getState());const node=v.revealOverlayNodes.get('relay-receipt');const label=node.getChildByName('receipt').getComponent(h.Label);
+  expect(label.string).toContain(mode==='solo'?'请切换视角':'请搭档');expect(label.string).toContain('提交终点');expect(label.string).not.toContain('等待接收');
+  expect(node.listeners.size).toBe(0);r.goToScene('main');v.syncRelayReceipt(r.getState());expect(v.revealOverlayNodes.has('relay-receipt')).toBe(false);
+  const restored=new LevelRuntime(config,{mode,initialView:'A',restore:{...r.getSnapshot(),views:{A:'waiting',B:'received'}}});
+  v.syncRelayReceipt(restored.getState());expect(v.revealOverlayNodes.has('relay-receipt')).toBe(true);
+ }
 });

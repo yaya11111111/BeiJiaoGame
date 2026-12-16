@@ -1,7 +1,7 @@
 /**
- * 个人记录页（US08 / §6.1「统计展示入口」）的数据整理。
+ * 个人记录页（US08 / §6.1统计展示入口）的数据整理。
  *
- * 页面在 `AppShellView` 的 `records`，这里只做「AppState → 行/汇总」的纯函数，
+ * 页面在 `AppShellView` 的 `records`，这里只做AppState → 行/汇总的纯函数，
  * 方便单测。数据源优先级：
  * 1. 本地 `bestTimes` / `completedLevelIds`（关卡结算当场写入，离线也有）；
  * 2. 登录时 `level.list` 同步回来的进度；

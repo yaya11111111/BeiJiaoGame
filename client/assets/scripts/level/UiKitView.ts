@@ -171,7 +171,7 @@ export interface ButtonSpec {
   key?: string;
   /** 需要高亮时用（例如表单里已选中的那一项） */
   highlighted?: boolean;
-  /** Explicit size for multiline options with sufficient button height. */
+  /** 多行选项可显式指定字号；使用时应同时预留足够的按钮高度。 */
   fontSize?: number;
 }
 
@@ -196,7 +196,7 @@ export class ButtonGrid {
 
   /**
    * 重画。每次都清空重建 —— 按钮数量很少（数字键盘 12 个、选项通常不到 6 个），
-   * 重建的开销远小于维护「哪些按钮该复用」的复杂度。
+   * 重建的开销远小于维护哪些按钮该复用的复杂度。
    */
   render(specs: ButtonSpec[]): void {
     for (const button of this.buttons) {
@@ -231,7 +231,7 @@ export class ButtonGrid {
     const fill = spec.highlighted ? COLOR.chosen : COLOR.button;
 
     // 按钮窄的时候把字缩小：中文一个字大约占一个字号宽，
-    // 不缩的话长选项（「社团负责人」「辣椒炒肉」）会撑出按钮外面
+    // 不缩的话长选项（社团负责人辣椒炒肉）会撑出按钮外面
     const fitFont = Math.floor((this.buttonW - 16) / Math.max(1, spec.text.length));
     const label = addLabel(node, 'text', spec.text, spec.fontSize ?? Math.max(14, Math.min(26, fitFont)), COLOR.text, 0.5, 0.5);
     label.node.getComponent(UITransform)!.setContentSize(this.buttonW - 16, this.buttonH - 8);
