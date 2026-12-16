@@ -33,8 +33,8 @@ function randomNickname(): string {
 async function assertNicknameAvailable(nickname: string, openid: string): Promise<void> {
   const me: UserDoc | null = await getDoc(C.users, openid)
   // 昵称没变就直接放行，两个目的：
-  // ① 客户端改头像时会把当前昵称一起传上来，这条路径不该多花一次查重；
-  // ② 历史数据里可能已经存在重名（v3.13 之前没有任何限制）。若严格查重，
+  // 一、客户端改头像时会把当前昵称一起传上来，这条路径不该多花一次查重；
+  // 二、历史数据里可能已经存在重名（v3.13 之前没有任何限制）。若严格查重，
   //    这两个玩家连"只换头像"都会被 3005 挡住 —— 自己撞自己，谁也改不了资料。
   if (me && me.nickname === nickname) return
 

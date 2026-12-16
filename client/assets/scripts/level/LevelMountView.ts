@@ -115,7 +115,7 @@ function canvasHost(): Node | null {
  * 已有挂载实例时先卸载，再创建新实例，确保关卡配置及节点状态完整更新。
  */
 export function mountLevel(options: LevelMountOptions): boolean {
-  unmountLevel();
+  unmountLevel();//清理之前的关卡
 
   const host = canvasHost();
   if (!host || !host.isValid) {
@@ -136,7 +136,7 @@ export function mountLevel(options: LevelMountOptions): boolean {
   const stage = uiNode(STAGE_NAME, root, size.width, size.height, 0.5, 0.5);
   stage.setPosition(0, 0, 0);
 
-  const levelView = stage.addComponent(LevelView);
+  const levelView = stage.addComponent(LevelView);//添加一个 LevelView 组件，启动
   levelView.modalHost = root;
   levelView.levelId = options.levelId;
   levelView.playMode = options.playMode ?? 'solo';

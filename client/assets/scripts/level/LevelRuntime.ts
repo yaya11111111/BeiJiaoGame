@@ -4,17 +4,17 @@
  * 本文件不导入引擎模块，只保存规则、背包、场景和进度。
  *
  * 建议按下面的顺序阅读，与 LevelView.ts 文件头的界面流程对照：
- * ① 进入关卡：LevelView.mount() 创建本类 → constructor() 建索引、初始化视角和场景。
+ * 一、进入关卡：LevelView.mount() 创建本类 → constructor() 建索引、初始化视角和场景。
  *    有存档时接 restoreSnapshot()；没有存档时使用配置中的初始场景和开场文字。
- * ② 首次显示：LevelView 订阅事件后调用 getState() → applyState() → renderView()。
- * ③ 玩家操作：界面 onHotspotClick() → click()，按热点类型进入导航、查看、拾取或使用分支。
+ * 二、首次显示：LevelView 订阅事件后调用 getState() → applyState() → renderView()。
+ * 三、玩家操作：界面 onHotspotClick() → click()，按热点类型进入导航、查看、拾取或使用分支。
  *    输入装置继续走 useItem()/useCode()/useForm()/useChoice() → completeUse() → succeedUse()。
- * ④ 推进场景：goToScene() 或 revealFrom() 更新可见内容 → emitState() → 界面 applyState()。
- *    配有 gotoSceneAfter 的揭示动画由界面播完后调用 goToScene()，此处不抢先换图。
- * ⑤ 推进时间：LevelView.update() 每帧调用 tick()；第七关同时推进 TrainRuntime 的列车状态。
- * ⑥ 结束本轮：答案正确或操作通关 → succeed()；超时或次数耗尽 → fail()。
+ * 四、推进场景：goToScene() 或 revealFrom() 更新可见内容 → emitState() → 界面 applyState()。
+ *    配有 gotoSceneAfter 的揭示动画由界面播放完成后调用 goToScene()，此处不提前切换场景。
+ * 五、推进时间：LevelView.update() 每帧调用 tick()；第七关同时推进 TrainRuntime 的列车状态。
+ * 六、结束本轮：答案正确或操作通关 → succeed()；超时或次数耗尽 → fail()。
  *    界面收到结果后负责展示和上报，再经 notifyFinish() 把 getReview() 交给挂载层。
- * ⑦ 离开或重玩：挂载层负责页面导航和卸载；本类 reset() 只重置当前关，不跳下一关。
+ * 七、离开或重玩：挂载层负责页面导航和卸载；本类 reset() 只重置当前关，不跳下一关。
  *    getReview().nextLevelId 仅提供下一关编号，是否进入由外层页面决定。
  *
  * 如果要找某个机关操作后具体跳到哪张场景图，继续查看对应的 resources/configs/level.XX.json：
@@ -45,7 +45,7 @@ import { trainRouteDuration } from './TrainRoute';
 const DEFAULT_MAX_ATTEMPTS = 3;
 const DUO_RESULT_WAIT_SEC = 3;
 
-/** 稳定的小字符串哈希。随机彩蛋靠 `seed + 关卡 + 节点` 保证双人结果一致 */
+/** 稳定的字符串哈希；通过种子、关卡和节点编号保证双方随机彩蛋结果一致。 */
 function hashString(value: string): number {
   let hash = 2166136261;
   for (let i = 0; i < value.length; i += 1) {
@@ -55,7 +55,7 @@ function hashString(value: string): number {
   return hash >>> 0;
 }
 
-/** 把 `requiresItem` 归一成数组（写字符串 = 一件，写数组 = 这几件都得有） */
+/** 将 requiresItem 统一转换为数组；数组中的全部道具均为操作前置条件。 */
 function requiredItemsOf(hotspot: HotspotConfig): string[] {
   if (typeof hotspot.requiresItem === 'string') return [hotspot.requiresItem];
   return hotspot.requiresItem ?? [];
@@ -106,7 +106,7 @@ export interface InventoryItem {
   iconKey?: string;
   /** 图标在原图中的局部区域，保留原始素材不另切图。 */
   iconRect?: [number, number, number, number];
-  /** 一句话说明（配置里配了才有）。背包里选中它时显示 */
+  /** 道具说明，来自可选配置字段。 */
   desc?: string;
   /** 只在程序内部流转、**不进背包面板**（第 2 关的已归位碎片） */
   hidden?: boolean;
@@ -170,7 +170,7 @@ export type ClickResult =
   | { ok: true; effect: 'scene-changed'; sceneId: string | null; moved: boolean }
   /**
    * 点了一个 use 热点：该弹输入面板了。
-   * `useInput` 说弹哪个（密码 → 数字键盘，道具 → 背包列表），
+   * useInput 指定输入类型，由界面据此选择对应控件，
    * **不带 acceptedItems / code 本身** —— 那等于把答案摆在界面上。
    */
   | {
@@ -181,7 +181,7 @@ export type ClickResult =
       digitCount: number;
       /** useInput 为 'choice' 时，现场摆着的那几个选项。**不含哪个对** */
       choices: string[];
-      /** 打开面板时显示的那句话。场景里装置长得像的时候，这是唯一的区分 */
+      /** 输入面板显示的提示文字，用于说明当前操作的装置及输入要求。 */
       prompt: string;
     }
   | {
@@ -190,13 +190,13 @@ export type ClickResult =
     }
   /** 道具使用成功，produced 为新产物，供界面选择特写图。 */
   | { ok: true; effect: 'used'; nodeId: string; produced: string[] }
-  /** 走到了道具门，但背包里还没选中东西 —— 把 prompt 说出来让玩家去挑 */
+  /** 道具装置尚未选择输入道具，界面应显示 prompt 提示玩家选择。 */
   | { ok: false; reason: 'no-item-selected'; text: string }
   /** 选中的那件东西这个装置不收。软拒绝（红章/蓝章的辨析就靠这句 rejectText） */
   | { ok: false; reason: 'rejected' }
   /**
-   * 缺道具，点不动。`text` 是配置里 `requireText` 那句话 ——
-   * 界面拿它当提示语；没配就是 undefined，界面退回通用的还差点东西。
+   * 前置道具不足，无法执行操作；text 来自配置的 requireText，
+   * 未配置时为 undefined，由界面提供通用提示。
    */
   | { ok: false; reason: 'missing-item'; text?: string };
 
@@ -207,7 +207,7 @@ export type UseFailReason =
   | 'already-done'
   /** 背包里没有这件道具，或者要消耗的道具不齐 */
   | 'missing-item'
-  /** 挑错了道具 / 输错了密码。**默认是软拒绝**；密码门配了 wrongCooldownSec 才附带冷却 */
+  /** 输入不符合要求时默认仅提示；密码装置配置 wrongCooldownSec 时额外触发冷却。 */
   | 'rejected'
   /** 还在冷却期（密码门输错的冷却，或答题答错的冷却），这次操作不收 */
   | 'cooldown'
@@ -358,7 +358,7 @@ export class LevelRuntime {
   /** 按视角分别保存当前场景，切换视角后仍保留各自位置；单场景为 null。 */
   private scenes: Record<ViewId, string | null> = { A: null, B: null };
 
-  /** 用数组而不是 Set —— 顺序就是提交答案的顺序 */
+  /** 使用数组保留道具顺序，该顺序同时作为有序谜题的提交顺序。 */
   private inventory: InventoryItem[] = [];
   private readonly collectedItemIds = new Set<string>();
   /** 当前选中道具；被消耗时清空，可重复使用的工具保留选中状态。 */
@@ -394,47 +394,47 @@ export class LevelRuntime {
   private cooldownUntilSec = 0;
 
   /**
-   * 正在应用对面的操作。期间 `sync:out` 一律不发 —— 否则对面的事件会被
-   * 原样再广播回去，两边来回弹，房间事件表几秒钟就爆了。
+   * 应用远端操作期间停止发送 sync:out，防止同一事件被双方反复广播。
+   * 该标记仅控制同步发送，不影响本地状态刷新。
    */
   private applyingRemote = false;
 
-  /** 广播一条要同步给对面视角的操作。单人模式下没人订阅，等于空转 */
+  /** 广播需要同步到搭档的操作；单人模式无同步订阅者，不会产生网络请求。 */
   private emitSync(event: LevelSyncEvent): void {
     if (this.applyingRemote) return;
     this.emitter.emit('sync:out', event);
   }
 
   /**
-   * 流程①：由 LevelView.mount() 调用，先建立配置索引，再初始化双视角场景。
+   * 流程一：由 LevelView.mount() 调用，先建立配置索引，再初始化双视角场景。
    * 恢复局内快照在最后执行，使存档覆盖初始值；这里只初始化，不通知界面。
    * 下一步回到 LevelView.mount() 安装监听器，再由 getState() 提供首屏数据。
    */
   constructor(config: LevelConfig, options: LevelRuntimeOptions) {
     this.config = config;
-    this.index = buildIndex(config);
+    this.index = buildIndex(config);//建立查找表
     this.mode = options.mode;
-    this.seed = options.seed ?? config.levelId;
+    this.seed = options.seed ?? config.levelId;//随机彩蛋使用的种子
     this.initialView = options.initialView ?? 'A';
     this.currentView = this.initialView;
-    this.elapsedSec = Math.max(0, options.initialElapsedSec ?? 0);
+    this.elapsedSec = Math.max(0, options.initialElapsedSec ?? 0);//设置计时和开场文字
     this.lastActivitySec = this.elapsedSec;
     this.lastLine = options.restore ? null : config.openingText ?? null;
-
+    // 建立热点编号到彩蛋配置的索引。
     for (const egg of config.eggs ?? []) {
       this.eggByNode.set(egg.nodeId, egg);
     }
-    // 之前已经发现过的只入集合、不发事件 —— 那是别的局的事，重发会让 E 再上报一次
+    // 恢复历史彩蛋记录，仅保留当前关卡配置中仍存在的彩蛋编号。
     for (const eggId of options.knownEggIds ?? []) {
       if (this.eggIdExists(eggId)) this.discoveredEggs.add(eggId);
     }
-
-    this.resetScenes();
-    if (config.mechanic === 'campusTrain') this.train = new TrainRuntime();
-    if (options.restore) this.restoreSnapshot(options.restore);
+    // 初始化各视角场景，并按关卡配置创建专用玩法状态。
+    this.resetScenes();//跳转
+    if (config.mechanic === 'campusTrain') this.train = new TrainRuntime();//跳转
+    if (options.restore) this.restoreSnapshot(options.restore);//未存档，故跳过
   }
 
-  /** 每个视角回到自己的初始场景（进关卡、以及再来一次都走这里） */
+  /** 从配置读取 A、B 的初始场景并保存。用于首次进入和重新开始；完成后返回调用处。 */
   private resetScenes(): void {
     for (const viewId of ['A', 'B'] as ViewId[]) {
       this.scenes[viewId] = this.config.views[viewId]?.initialScene ?? null;
@@ -513,7 +513,7 @@ export class LevelRuntime {
     return setToArray(this.activeEggs);
   }
 
-  /** 界面说一句话（连点彩蛋的分次反馈用）。走和运行时同一条 lastLine 通道 */
+  /** 设置界面反馈文字，供连续点击彩蛋等交互使用；通过 lastLine 统一保存。 */
   say(text: string): void {
     this.showLine(text);
     this.emitState();
@@ -574,7 +574,7 @@ export class LevelRuntime {
       if (typeof nodeId === 'string' && this.index.nodes.has(nodeId)) this.revealed.add(nodeId);
     }
 
-    // 只把 pickup / use 放进 consumed：inspect 放进去会让热点变灰、再也点不开
+    // 仅将拾取和使用操作恢复为已完成状态；查看类热点必须保持可重复交互。
     const oldBoardNodes: Record<string, string> = this.config.levelId === 'L06' ? {
       hs_a_board_comic: 'hs_b_prep_comic', hs_a_board_site: 'hs_b_prep_site',
       hs_a_board_recovery: 'hs_b_trial_recovery', hs_a_board_full: 'hs_b_trial_full',
@@ -652,7 +652,7 @@ export class LevelRuntime {
     }
   }
 
-  /** 某件道具最初是从哪个热点拿到的 / 合成出来的（恢复背包时补 fromNodeId 用） */
+  /** 查找道具首次获得或合成的来源热点，供背包恢复时补全 fromNodeId。 */
   private sourceNodeOf(itemId: string): string {
     for (const [nodeId, entry] of this.index.nodes) {
       const hs = entry.hotspot;
@@ -676,7 +676,7 @@ export class LevelRuntime {
   }
 
   /**
-   * 流程②：生成当前视角可显示的状态，供首次挂载和每次 emitState() 使用。
+   * 流程二：生成当前视角可显示的状态，供首次挂载和每次 emitState() 使用。
    * 热点先经 getVisibleHotspots() 过滤，再与背包、计时、场景背景一起交给界面。
    * 下一步在 LevelView.applyState()；返回新对象，避免外层改动运行时状态。
    */
@@ -755,13 +755,13 @@ export class LevelRuntime {
     return this.config.views[viewId].scenes?.[sceneId];
   }
 
-  /** 当前视角的场景 id（单场景视角是 null）。界面判断「背景要不要重画」用 */
+  /** 当前视角的场景编号；单场景视角为 null。界面用此字段判断是否需要更新背景。 */
   getCurrentScene(): string | null {
     return this.scenes[this.currentView];
   }
 
   /**
-   * 流程④：切换当前视角内部的场景，供导航热点、返回按钮和动画结束回调调用。
+   * 流程四：切换当前视角内部的场景，供导航热点、返回按钮和动画结束回调调用。
    * 更新场景并按需广播后，emitState() → LevelView.applyState() → renderView() 加载目标背景。
    * 目标已经是当前场景时直接返回，不重复导航；切场景不消耗道具或尝试次数。
    */
@@ -774,12 +774,11 @@ export class LevelRuntime {
     if (this.scenes[this.currentView] === sceneId) return false;
 
     this.scenes[this.currentView] = sceneId;
-    // 和切视角同理：上一句反馈是上一个场景里看到的，带到新场景就是错的。
-    // **但「动画淡完再切」那一支是例外**：那句话说的就是新场景的内容，
-    // 切过去还该留着（第 3 关紫外线的成功提示）。
+    // 默认清除原场景的反馈，避免在目标场景显示过期信息。
+    // 若调用方指定保留文字，则保留与目标场景相关的操作成功提示。
     if (!keepLine) this.lastLine = null;
-    // 淡入动画那一支**不广播 scene**：两边各自收到 use 事件后各自淡完再切，
-    // 否则先切完的那一端会把另一端正在播的动画直接盖掉（第 3 关紫外线）
+    // 动画结束后的场景切换不广播 scene；双方分别在本地动画完成后切换。
+    // 避免一端提前完成时，中断另一端尚未结束的动画。
     if (broadcast) this.emitSync({ type: 'scene', viewId: this.currentView, sceneId });
     this.emitState();
     return true;
@@ -830,7 +829,7 @@ export class LevelRuntime {
           }
           this.consumed.add(event.nodeId);
           this.emitter.emit('inventory:changed', { inventory: this.getInventory() });
-          // 对面做的操作也要在我这边播一次成功动画（不做的话只有动手的人看得到）
+          // 远端成功操作也触发本地成功动画，使双方获得一致的操作反馈。
           const entry = this.index.nodes.get(event.nodeId);
           if (entry) {
             this.emitter.emit('hotspot:used', {
@@ -898,8 +897,7 @@ export class LevelRuntime {
 
     this.currentView = viewId;
     // 切换视角时清除上一条反馈，避免显示属于其他视角的信息。
-    // **必须在这里清 `lastLine`** —— 界面那边也会把对话框收起来，但下一次
-    // state:changed（倒计时、点东西……）会照着 lastLine 又把它显示回来
+    // 必须同时清除运行时 lastLine；仅隐藏界面会导致下一次状态刷新重新显示旧文字。
     this.lastLine = null;
     this.emitter.emit('view:changed', { viewId });
     this.emitState();
@@ -907,7 +905,7 @@ export class LevelRuntime {
   }
 
   /**
-   * 流程③：场景热点的统一入口，由 LevelView.onHotspotClick() 调用。
+   * 流程三：场景热点的统一入口，由 LevelView.onHotspotClick() 调用。
    * 先校验可交互状态、当前场景和前置道具，再按动作分流：
    * 导航 → goToScene()；查看/拾取 → 更新线索与背包，再 revealFrom()、emitState()。
    * 使用装置 → 返回待输入结果，由界面打开对应面板，再接各类 use 方法。
@@ -923,7 +921,7 @@ export class LevelRuntime {
     const { viewId, hotspot } = entry;
 
     if (viewId !== this.currentView) return { ok: false, reason: 'not-visible' };
-    // 多场景视角里，别的场景的热点点不动 —— 和「不在当前视角」一样，视同不可见
+    // 不属于当前场景的热点不可交互，与其他视角的热点采用相同的拒绝规则。
     if (!this.inCurrentScene(hotspot)) return { ok: false, reason: 'not-visible' };
     if (hotspot.hiddenByDefault && !this.revealed.has(nodeId)) return { ok: false, reason: 'not-visible' };
     if ((hotspot.action === 'pickup' || hotspot.action === 'use') && this.isHotspotConsumed(nodeId)) {
@@ -935,13 +933,10 @@ export class LevelRuntime {
         ? { ok: false, reason: 'missing-item', text: hotspot.requireText }
         : { ok: false, reason: 'missing-item' };
     }
-    // pickup 和 use 都是一次性的：pickup 再点会重复入包，
-    // use 是一台装置只能用一次（used 之后就该变灰）。
-    // inspect 必须允许反复点：双人模式下对面要来回确认线索文字，读一次就锁死
-    // 会让关键线索（如第 1 关的施工告示）再也调不出来。submit 用来重试。
+    // 已完成的拾取和使用操作不可重复执行，避免重复发放道具或重复处理装置。
+    // 查看类热点保持可重复阅读；提交类热点允许在规则范围内重试。
 
-    // goto：纯导航（第 2 关点岔路 / 往前走 / 返回）。切场景的活儿交给 goToScene，
-    // 它自己会 emitState —— 这里不重复发
+    // 导航热点通过 goToScene() 切换场景；该方法已发出状态事件，此处不重复发送。
     if (hotspot.action === 'goto') {
       const moved = hotspot.gotoScene ? this.goToScene(hotspot.gotoScene) : false;
       if (moved && hotspot.text) this.say(hotspot.text);
@@ -950,28 +945,25 @@ export class LevelRuntime {
     }
 
     if (hotspot.action === 'submit') {
-      // 面板类关卡（input 为 numberpad/form）：点提交热点只是**打开面板**，
-      // 不在这里判定。不然玩家手滑点一下就会拿背包顺序当答案交上去，
-      // 白扣一次机会甚至触发答错惩罚
+      // 数字或表单输入关卡点击提交热点时仅打开输入面板，不立即判定答案。
+      // 玩家在面板确认后才提交，避免误用背包顺序作为答案。
       const puzzle = this.config.puzzle;
       if (puzzle && puzzle.input && puzzle.input !== 'none') {
         return { ok: true, effect: 'input-ready', nodeId };
       }
 
       const outcome = this.attemptSubmit();
-      // 道具没凑齐时不算「提交了一次」，如实报点不动，
-      // 否则渲染层会播一个「答错」的动画，但玩家根本没提交
+      // 前置道具不足时返回阻止提交的结果，不消耗尝试次数，也不触发答错反馈。
       if (outcome === 'blocked') return { ok: false, reason: 'missing-item' };
-      // 惩罚期里也点不动。要单独报一个 reason，渲染层才能显示「还有 N 秒」
-      // 而不是手足无措地什么都不说
+      // 冷却期间返回独立的失败原因，供界面显示剩余等待时间。
       if (outcome === 'cooling') return { ok: false, reason: 'cooldown' };
       return { ok: true, effect: 'submitted', correct: outcome === 'success' };
     }
 
-    // use 热点：这里只报「可以输入了」，具体输入交给 useCode / useItem / useChoice。
-    // choices 要带出去（那是现场看得见的东西），但**不带 correctChoice** —— 那才是答案
+    // 使用类热点先返回待输入结果，再由 useCode、useItem 或 useChoice 校验具体输入。
+    // 返回供玩家选择的 choices，不向界面返回正确答案 correctChoice。
     if (hotspot.action === 'use') {
-      // 冷却期间连面板都不该弹开 —— 弹了玩家输进去才发现被拒，白挨一次
+      // 冷却期间不打开输入面板，避免玩家完成输入后才被拒绝。
       if (this.cooldownLeftSec() > 0) return { ok: false, reason: 'cooldown' };
       if (hotspot.form) return { ok: true, effect: 'form-ready', nodeId, spec: { kind: 'form', digitCount: 0, fields: Object.keys(hotspot.form.answer).map(label => ({ label, options: hotspot.form!.fieldOptions[label].slice() })) } };
       const prompt = hotspot.prompt ?? '';
@@ -999,15 +991,14 @@ export class LevelRuntime {
           nodeId,
           useInput: 'choice',
           digitCount: 0,
-          // slice 而不是直接给引用：渲染层改了它不该影响到配置
+          // 使用 slice() 返回数组副本，防止界面修改原配置数组。
           choices: hotspot.choices.slice(),
           prompt,
         };
       }
 
-      // 「东西齐了点一下就成」那种装置（第 2 关的拼合区）：**不涉及选择**。
-      // 前置道具已经在上面 hasAllRequired 查过了，这里直接执行 ——
-      // 所以「已归位碎片」那种中间道具根本不用进背包，也就不会让玩家困惑
+      // 无需手动选择输入的装置，在前置道具检查通过后直接执行操作。
+      // 已归位碎片等内部状态道具不需要显示在背包中。
       if (!hotspot.acceptedItems && !hotspot.code && !hotspot.choices) {
         const blocked = this.checkConsumes(hotspot);
         if (blocked) return { ok: false, reason: 'missing-item' };
@@ -1015,8 +1006,8 @@ export class LevelRuntime {
         return { ok: true, effect: 'used', nodeId, produced };
       }
 
-      // 道具门：**不再弹「挑一件东西」的面板**。玩家先在左下角背包里选中一件，
-      // 再点装置 —— 没选就只把 prompt 说出来（进对话框），让他知道这里要用东西
+      // 道具装置使用背包中当前选中的道具，不额外打开道具选择面板。
+      // 未选中道具时显示 prompt，提示玩家先选择道具。
       if (!this.selectedItemId) {
         if (prompt) this.showLine(prompt);
         return { ok: false, reason: 'no-item-selected', text: prompt };
@@ -1025,8 +1016,8 @@ export class LevelRuntime {
       // 用成功了：选中的东西要是被消耗掉了（removeItem 会同时清除选中态），
       // 界面对照 produced 弹特写图
       if (used.ok) return { ok: true, effect: 'used', nodeId, produced: used.produced };
-      // 挑错了：useItem 已经念过 rejectText 了，这里只把结果带回去。
-      // **选中态保留** —— 玩家换一件再点就行，不用重新开背包
+      // 道具不符合要求时，useItem() 已设置拒绝提示，此处仅返回失败结果。
+      // 保留当前选中状态，允许玩家直接更换道具后重试。
       return { ok: false, reason: 'rejected' };
     }
 
@@ -1039,9 +1030,8 @@ export class LevelRuntime {
       for (const itemId of itemIds) {
         this.pushItem(itemId, nodeId);
       }
-      // consumed 只收 pickup / use，语义是「这个热点的东西已经被拿走了」。
-      // inspect 不进这个集合，否则 getVisibleHotspots() 会把它标成 done 且
-      // enabled:false，渲染层照样点不动，上层这条放行等于白改。
+      // consumed 只记录已完成的拾取和使用热点。
+      // 查看类热点不加入该集合，避免 getVisibleHotspots() 将其标记为不可交互。
       this.consumed.add(nodeId);
       effect = { ok: true, effect: 'picked', itemId: itemIds[0] };
       this.emitSync({ type: 'pickup', nodeId, itemIds });
@@ -1091,7 +1081,7 @@ export class LevelRuntime {
     if (!this.canInteract()) return 'blocked';
     if (this.cooldownLeftSec() > 0) return 'cooling';
 
-    // 这关没有 puzzle —— 它靠一个 completes 的 use 热点通关，答题这条路走不通
+    // 未配置 puzzle 的关卡通过指定操作通关，不使用答案提交判定。
     const puzzle = this.config.puzzle;
     if (!puzzle) return 'blocked';
 
@@ -1106,8 +1096,7 @@ export class LevelRuntime {
     const expected = puzzle.answer;
     const candidate = answer ?? this.defaultCandidate(expected);
 
-    // 按键答案（表单/拖放/单选）必须显式传答案，不传就交不了 —— 这不是错误，
-    // 是设计如此：那种关的提交按钮在表单里，不走热点点击。
+    // 表单、拖放和单选类答案必须由输入面板显式传入，不能从背包顺序推导。
     if (candidate === null) return 'blocked';
 
     // 形状对不上（该给对象却给了数组，或反过来）是调用方写错了，不是玩家答错。
@@ -1134,9 +1123,8 @@ export class LevelRuntime {
     if (attemptsLeft <= 0) {
       this.fail('attempts-exhausted');
     } else {
-      // 先写文案再广播：适配层收到 answer:wrong 后要把它染红，
-      // 顺序反了的话染色会被这里刚写的文案复位掉
-      // 有惩罚就报惩罚，没惩罚才报剩余次数 —— 同时报两个玩家不知道该看哪个
+      // 先设置错误文字，再发出 answer:wrong 事件，使界面在内容更新后应用错误颜色。
+      // 存在冷却时优先提示等待时间，否则提示剩余尝试次数。
       this.showLine(
         cooldownSec > 0
           ? `不对，再想想。（${Math.ceil(cooldownSec)} 秒后才能再试）`
@@ -1168,7 +1156,7 @@ export class LevelRuntime {
 
     const accepted = hotspot.acceptedItems ?? [];
     if (accepted.indexOf(itemId) === -1) {
-      // 挑错也可能是彩蛋（第 1 关用红章 → 哭脸）
+      // 错误道具也可能满足彩蛋触发条件，例如第1关使用红章时显示哭脸效果。
       this.discoverEggOnReject(nodeId, itemId);
       return this.rejectUse(hotspot);
     }
@@ -1231,8 +1219,7 @@ export class LevelRuntime {
   /** 各类 use 输入的公共前置检查。 */
   private guardUse(nodeId: string): { ok: true; hotspot: HotspotConfig } | { ok: false; reason: UseFailReason } {
     if (!this.canInteract()) return { ok: false, reason: 'locked' };
-    // 密码门输错后的冷却期间，任何 use 操作都不收 —— 挑道具 / 选选项的门也一起，
-    // 因为它们用的是同一个冷却计时器（一次冷却不是「只禁这一台装置」）
+    // 各装置共用操作冷却计时器；密码错误触发冷却时，所有使用类操作均暂时禁止。
     if (this.cooldownLeftSec() > 0) return { ok: false, reason: 'cooldown' };
 
     const entry = this.index.nodes.get(nodeId);
@@ -1253,7 +1240,7 @@ export class LevelRuntime {
     return { ok: true, hotspot };
   }
 
-  /** 挑错道具 / 输错密码。软拒绝，只说一句话 */
+  /** 输入不符合要求时设置拒绝提示，不扣除谜题尝试次数。 */
   private rejectUse(hotspot: HotspotConfig): UseResult {
     this.recordWrong();
     if (hotspot.rejectText) this.showLine(hotspot.rejectText);
@@ -1273,7 +1260,7 @@ export class LevelRuntime {
     return { ok: false, reason: 'rejected' };
   }
 
-  /** 要消耗的道具必须都在。合成到一半发现少一件就很难解释 */
+  /** 执行操作前确认全部待消耗道具存在，避免部分消耗后才发现条件不足。 */
   private checkConsumes(hotspot: HotspotConfig): UseResult | null {
     for (const required of hotspot.consumes ?? []) {
       if (!this.hasItem(required)) {
@@ -1293,8 +1280,8 @@ export class LevelRuntime {
   }
 
   /**
-   * 用成功：消耗、产出、把装置标成已用。
-   * 如果这个热点标了 completes，这一下就是通关。
+   * 操作成功后消耗所需道具、生成产物，并将装置标记为已使用。
+   * 热点配置 completes 时，该操作完成即触发通关。
    * 下一步依次通知 hotspot:used、广播同步、revealFrom() 揭示后继热点，并按配置切场景。
    * 普通操作结束走 emitState()；通关操作走 succeed()，界面统一接收结果。
    * 有揭示动画且要求播完再跳转时，场景切换留给 LevelView.showOverlay() 的结束回调。
@@ -1309,7 +1296,7 @@ export class LevelRuntime {
       this.pushItem(itemId, nodeId);
     }
 
-    // 装置只能用一次；consumes 不填的话道具留背包里，磁吸杆那种就能反复用
+    // 装置标记为已使用；未配置消耗的道具保留在背包中，可供其他装置继续使用。
     this.consumed.add(nodeId);
 
     // 操作成功才算发现（点开面板又取消不算）
@@ -1326,7 +1313,7 @@ export class LevelRuntime {
       });
     }
 
-    // 同步给对面：消耗了什么、产出了什么。对面拿这个把背包对齐
+    // 广播消耗和产出道具编号，使搭档按相同变化更新背包。
     this.emitSync({
       type: 'use',
       nodeId,
@@ -1337,10 +1324,8 @@ export class LevelRuntime {
     // use 热点也会揭示下一个节点（第 2 关的岔口链、第 3 关的紫外线链）
     this.revealFrom(hotspot);
 
-    // 用成功后顺便切场景 —— 第 2 关 B 视角把三块碎片拼合完，背景立刻从旧地图
-    // 换成新地图。放在 showLine 之前：切场景会把上一句反馈清掉，顺序反了刚写的
-    // successText 立刻就没
-    // gotoSceneAfter 是「动画淡完再切」，这里不能立刻切走，否则旧图先没了
+    // 操作配置 gotoScene 时，在设置成功文字之前切换场景，避免新文字被切场景流程清除。
+    // 配置 gotoSceneAfter 时等待界面动画完成后切换，此处不立即执行。
     if (hotspot.gotoScene && !hotspot.revealOverlay?.gotoSceneAfter) {
       this.goToScene(hotspot.gotoScene);
     }
@@ -1355,7 +1340,7 @@ export class LevelRuntime {
   }
 
   /**
-   * 流程⑥失败分支：由 tick() 的超时检查、答题次数检查或远端失败结果进入。
+   * 流程六失败分支：由 tick() 的超时检查、答题次数检查或远端失败结果进入。
    * 标记本轮失败后发 level:failed；LevelView 的监听器显示失败提示并调用 notifyFinish()。
    * 下一步由 LevelMountView.reportResult() 延后交给外层失败回调，再卸载关卡。
    */
@@ -1369,7 +1354,7 @@ export class LevelRuntime {
   }
 
   /**
-   * 流程⑥成功分支：答题正确、标有通关的操作以及列车最终路线完成都汇合到这里。
+   * 流程六成功分支：答题正确、标有通关的操作以及列车最终路线完成都汇合到这里。
    * 停止本轮交互与计时，广播队伍结果，再发 level:success 和最新状态。
    * 下一步 LevelView.onLevelSuccess() 展示收尾、上报成绩，随后 notifyFinish() 交回挂载层。
    */
@@ -1379,7 +1364,7 @@ export class LevelRuntime {
     if (this.config.puzzle?.consumes?.length) this.emitter.emit('inventory:changed', { inventory: this.getInventory() });
     this.status = 'success';
     this.timeoutWait = null;
-    // 「一人完成 → 全队完成」：谁先完成谁广播，对面收到后也跟着进结算
+    // 本端通关后广播结果，搭档收到后进入相同的通关结算流程。
     this.emitSync({ type: 'result', status: 'success', elapsedSec: this.elapsedSec });
     this.emitter.emit('level:success', {
       progress: [...this.config.rewards.progress],
@@ -1390,8 +1375,8 @@ export class LevelRuntime {
   }
 
   /**
-   * 入包。名字从配置的 items 取 —— 界面显示名字，itemId 只在配置和存档里流转。
-   * 取不到名字时退回 id：校验层保证这不会发生，但不能让界面显示 undefined
+   * 将道具加入背包，显示名称取自配置的 items，itemId 用于逻辑和存档引用。
+   * 名称缺失时使用编号作为备用显示值，避免显示 undefined。
    */
   private pushItem(itemId: string, fromNodeId: string, announce = true): void {
     const item = itemConfigOf(this.config.items, itemId);
@@ -1413,8 +1398,7 @@ export class LevelRuntime {
   private removeItem(itemId: string): void {
     const index = this.inventory.findIndex((item) => item.itemId === itemId);
     if (index !== -1) this.inventory.splice(index, 1);
-    // 被消耗掉的那件如果正被选中，选中态要跟着清 —— 不然背包里会出现一个
-    // 「选中了但根本不存在」的幽灵状态（面板高亮一个空格子）
+    // 被移除道具若为当前选中项，同时清除选中状态，避免保留无效道具引用。
     if (this.selectedItemId === itemId && !this.hasItem(itemId)) this.selectedItemId = null;
   }
 
@@ -1506,7 +1490,7 @@ export class LevelRuntime {
   }
 
   /**
-   * 流程⑦重玩：LevelView.onRestartClick() 清理界面后调用，恢复本关初始进度并发出新状态。
+   * 流程七重玩：LevelView.onRestartClick() 清理界面后调用，恢复本关初始进度并发出新状态。
    * 下一步仍在当前 LevelView.applyState() 重新显示首场景；不会进入下一关。
    */
   reset(): void {
@@ -1628,7 +1612,7 @@ export class LevelRuntime {
   /** 返回控件所需的规格，不包含正确答案；配置合法性由 LevelConfig 保证。 */
   private inputSpec(): InputSpec {
     const puzzle = this.config.puzzle;
-    // 没 puzzle 的关卡（靠 completes 的 use 热点通关）不需要输入控件
+    // 未配置 puzzle 的操作通关关卡不创建谜题输入控件。
     if (!puzzle) return { kind: 'none', digitCount: 0, fields: [] };
 
     const kind = puzzle.input ?? 'none';
@@ -1674,7 +1658,7 @@ export class LevelRuntime {
     const sceneId = this.scenes[this.currentView];
     for (const hotspot of this.config.views[this.currentView].hotspots) {
       // 多场景视角（sceneId 非 null）：只画本场景的热点。
-      // 校验层保证这种视角里每个热点都写了 scene，所以这里不会误杀
+      // 配置校验已要求多场景视角中的热点指定 scene，此处可直接按场景编号过滤。
       if (sceneId !== null && hotspot.scene !== sceneId) continue;
       if (hotspot.hiddenByDefault && !this.revealed.has(hotspot.nodeId)) continue;
       hotspots.push({

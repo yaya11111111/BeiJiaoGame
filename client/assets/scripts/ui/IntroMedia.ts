@@ -1,7 +1,7 @@
 /** 开场视频按版本独立托管，不占小游戏主包；下载成功后复用本地缓存。 */
-export const INTRO_VIDEO_VERSION='v1';
-export const INTRO_VIDEO_URL='https://cloudbase-d2gvkcghabfaf9768-1492195043.tcloudbaseapp.com/media/opening.mp4';
-export const INTRO_VIDEO_BYTES=3548419;
+export const INTRO_VIDEO_VERSION='v2';
+export const INTRO_VIDEO_URL='https://cloudbase-d2gvkcghabfaf9768-1492195043.tcloudbaseapp.com/media/opening-v2.mp4';
+export const INTRO_VIDEO_BYTES=31621509;
 export interface IntroCachePort { cached():string|null; download():Promise<string> }
 export class IntroMediaCache {
  private request:Promise<string>|null=null;

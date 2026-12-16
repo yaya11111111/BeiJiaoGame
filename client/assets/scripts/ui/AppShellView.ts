@@ -1741,7 +1741,7 @@ export class AppShellView extends Component {
     // 不这么写的话没选中 → 静默 return—— 点了没反应，最难查的那种。
     const nodes = getMapNodes(this.state).filter((node) => node.visible !== false);
     const selected = getSelectedMapNode(this.state)
-      ?? nodes.filter((node) => node.state !== 'locked')[0]
+      ?? nodes.filter((node) => node.state !== 'locked')[0]//空值合并运算符，左边是 null 或 undefined 时，就使用右边的值。
       ?? null;
     if (!selected || selected.state === 'locked') return;
     if (this.state.mode === 'duo' && this.state.room && selected.levelId !== this.state.room.levelId) {
